@@ -1,0 +1,24 @@
+{
+	"name": "mcp-integration-hub",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Syncs Github, Google Calendar and Public feeds into Postgres and exposes them to apps over REST and to AI agents over MCP.",
+	"type": "module",
+	"engines": {
+		"node": ">=22"
+	},
+	"packageManager": "pnpm@12.23.0",
+	"devEngines": {
+		"packageManager": {
+			"name": "pnpm",
+			"version": "12.23.0",
+			"onFail": "download"
+		}
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.9",
+		"@types/node": "^22.20.7",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2"
+	}
+}

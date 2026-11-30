@@ -1,0 +1,12 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+ingress/bin/
+
+# secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
