@@ -1,12 +1,20 @@
 import { type DestinationStream, type Logger, pino } from "pino";
 
+const SECRET_FIELDS = [
+	"token",
+	"secret",
+	"access_token",
+	"refresh_token",
+	"authorization",
+];
+
+// pino's `*` matches exactly one level, so each field is listed both at the
+// top level and one level down.
 export const REDACT_PATHS = [
+	...SECRET_FIELDS,
+	...SECRET_FIELDS.map((f) => `*.${f}`),
 	"req.headers.authorization",
 	"req.headers.cookie",
-	"*.token",
-	"*.secret",
-	"*.refresh_token",
-	"*.access_token",
 	"body",
 ];
 

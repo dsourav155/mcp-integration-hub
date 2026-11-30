@@ -47,4 +47,23 @@ describe("p0 log", () => {
 		}
 		expect(JSON.parse(out).github.token).toBe("[redacted]");
 	});
+
+	it("redacts secret fields at the top level too", () => {
+		const { lines, stream } = capture();
+		createLogger({ level: "info" }, stream).info(
+			{
+				token: "tok-GGG777",
+				secret: "sec-HHH888",
+				access_token: "acc-III999",
+				refresh_token: "ref-JJJ000",
+				authorization: "Bearer KKK111",
+			},
+			"top-level",
+		);
+		const out = lines.join("");
+		for (const s of ["GGG777", "HHH888", "III999", "JJJ000", "KKK111"]) {
+			expect(out).not.toContain(s);
+		}
+		expect(JSON.parse(out).token).toBe("[redacted]");
+	});
 });
