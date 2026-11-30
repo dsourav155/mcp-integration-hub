@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Blocks the commit if any staged change contains something that looks like a secret.
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+	echo "pre-commit: gitleaks is not installed (brew install gitleaks); commit blocked" >&2
+	exit 1
+fi
+
+gitleaks git --pre-commit --staged --redact --no-banner --verbose

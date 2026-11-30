@@ -4,8 +4,9 @@
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
-setup: ## Install exact dependencies from the lockfile
+setup: ## Install exact dependencies and enable the secret-scanning commit hook
 	pnpm install --frozen-lockfile
+	git config core.hooksPath .githooks
 
 lint: ## Lint and format check (Biome)
 	pnpm biome ci .
@@ -33,5 +34,6 @@ db-up: ## Start local Postgres and wait until healthy
 db-down: ## Stop local Postgres (data volume kept)
 	docker compose down
 
-audit: ## Fail on high-severity advisories in production deps
+audit: ## Dependency advisories (high+) and a secret scan of the full git history
 	pnpm audit --prod --audit-level high
+	gitleaks git . --redact --no-banner

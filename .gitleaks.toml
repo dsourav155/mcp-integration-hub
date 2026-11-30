@@ -1,0 +1,9 @@
+# Secret scanning: gitleaks default rules, plus a narrow allow-list.
+title = "mcp-integration-hub"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Example env file holds placeholders only"
+paths = ['''^\.env\.example$''']
