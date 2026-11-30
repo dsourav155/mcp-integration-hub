@@ -1,0 +1,6 @@
+# Shipped test files. Every file listed here runs in `make check` and must stay green.
+# Integration tests need `make db-up`.
+tests/unit/p0-skeleton.test.ts
+tests/unit/p0-config.test.ts
+tests/unit/p0-log.test.ts
+tests/integration/p0-db.test.ts

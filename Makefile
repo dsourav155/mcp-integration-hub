@@ -24,7 +24,8 @@ test: test-unit test-int ## All tests
 test-p%: ## Tests for one phase, e.g. make test-p0
 	pnpm vitest run p$*-
 
-check: lint typecheck test-unit ## Lint + typecheck + unit tests
+check: ## Regression gate: lint, typecheck, tests listed in tests/DONE
+	./scripts/check.sh
 
 db-up: ## Start local Postgres and wait until healthy
 	docker compose up -d --wait postgres
