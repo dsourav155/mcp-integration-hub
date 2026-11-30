@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+	<title>Example Changelog</title>
+	<id>urn:example:changelog</id>
+	<updated>2026-10-08T09:00:00Z</updated>
+	<link href="https://changelog.example.net/"/>
+	<entry>
+		<title>v2.3 released</title>
+		<id>urn:example:changelog:v2-3</id>
+		<link href="https://changelog.example.net/v2-3"/>
+		<updated>2026-10-08T09:00:00Z</updated>
+		<summary>Faster sync and a new health endpoint.</summary>
+	</entry>
+	<entry>
+		<title>v2.2 released</title>
+		<id>urn:example:changelog:v2-2</id>
+		<link href="https://changelog.example.net/v2-2"/>
+		<updated>2026-09-20T09:00:00Z</updated>
+		<content type="html">&lt;p&gt;Bug fixes.&lt;/p&gt;</content>
+	</entry>
+</feed>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+	<channel>
+		<title>Example Engineering Notes</title>
+		<link>https://blog.example.org/</link>
+		<description>Invented feed for tests</description>
+		<item>
+			<title>Idempotent upserts in practice</title>
+			<link>https://blog.example.org/posts/idempotent-upserts</link>
+			<guid isPermaLink="false">example-post-001</guid>
+			<pubDate>Tue, 06 Oct 2026 08:00:00 GMT</pubDate>
+			<description>&lt;p&gt;Why &lt;b&gt;ON CONFLICT&lt;/b&gt; beats read-then-write.&lt;/p&gt;</description>
+		</item>
+		<item>
+			<title>Queues that survive restarts</title>
+			<link>https://blog.example.org/posts/durable-queues</link>
+			<pubDate>Wed, 07 Oct 2026 08:00:00 GMT</pubDate>
+			<description>Jobs live in Postgres, so a crash loses nothing.</description>
+		</item>
+	</channel>
+</rss>

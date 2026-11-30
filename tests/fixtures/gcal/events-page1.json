@@ -1,0 +1,33 @@
+{
+	"kind": "calendar#events",
+	"summary": "fixture-calendar",
+	"timeZone": "UTC",
+	"nextPageToken": "page-token-2",
+	"items": [
+		{
+			"kind": "calendar#event",
+			"id": "evt0001fixture",
+			"status": "confirmed",
+			"htmlLink": "https://calendar.example.com/event?eid=evt0001fixture",
+			"summary": "Weekly planning",
+			"description": "<p>Agenda: <b>roadmap</b> review</p>",
+			"start": { "dateTime": "2026-10-07T10:00:00Z" },
+			"end": { "dateTime": "2026-10-07T10:30:00Z" },
+			"attendees": [
+				{ "email": "alice@example.com", "responseStatus": "accepted" },
+				{ "email": "bob@example.com", "responseStatus": "needsAction" }
+			],
+			"updated": "2026-10-01T12:00:00Z"
+		},
+		{
+			"kind": "calendar#event",
+			"id": "evt0002fixture",
+			"status": "confirmed",
+			"htmlLink": "https://calendar.example.com/event?eid=evt0002fixture",
+			"summary": "Offsite",
+			"start": { "date": "2026-10-20" },
+			"end": { "date": "2026-10-21" },
+			"updated": "2026-10-02T09:00:00Z"
+		}
+	]
+}

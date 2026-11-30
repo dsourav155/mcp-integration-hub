@@ -1,0 +1,14 @@
+{
+	"kind": "calendar#events",
+	"summary": "fixture-calendar",
+	"timeZone": "UTC",
+	"nextSyncToken": "sync-token-1",
+	"items": [
+		{
+			"kind": "calendar#event",
+			"id": "evt0003fixture",
+			"status": "cancelled",
+			"updated": "2026-10-03T15:00:00Z"
+		}
+	]
+}
