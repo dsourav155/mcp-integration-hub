@@ -2,6 +2,7 @@ import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
 import type { Queryable } from "../db/pool.js";
 import {
 	deadLetterOf,
+	EVENT_QUEUE,
 	type JobPayloads,
 	PermanentError,
 	QUEUE_NAMES,
@@ -38,6 +39,7 @@ export async function ensureQueues(
 		await boss.createQueue(name, { ...options, policy: "stately" });
 		await boss.updateQueue(name, options);
 	}
+	await boss.createQueue(EVENT_QUEUE);
 }
 
 export function enqueue<Q extends QueueName>(

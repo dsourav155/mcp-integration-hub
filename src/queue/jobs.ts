@@ -34,6 +34,10 @@ export const QUEUES = {
 
 export const QUEUE_NAMES = Object.keys(QUEUES) as QueueName[];
 
+// Item change events published by the outbox relay. Consumers must be
+// idempotent by item_id: delivery is at-least-once.
+export const EVENT_QUEUE = "events.item_changed";
+
 export function deadLetterOf(queue: string): string {
 	return `${queue}.dead`;
 }

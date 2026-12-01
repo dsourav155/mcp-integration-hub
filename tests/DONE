@@ -16,3 +16,4 @@ tests/unit/p1-crypto.test.ts
 tests/integration/p1-credentials.test.ts
 tests/unit/p1-backoff.test.ts
 tests/integration/p1-queue.test.ts
+tests/integration/p1-outbox.test.ts
