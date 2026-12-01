@@ -8,3 +8,5 @@ tests/unit/p0-fixtures.test.ts
 tests/integration/p1-migrations.test.ts
 tests/integration/p1-items.test.ts
 tests/integration/p1-plumbing.test.ts
+tests/unit/p1-ids.test.ts
+tests/integration/p1-repo.test.ts
