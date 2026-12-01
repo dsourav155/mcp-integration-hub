@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down
+DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
+export DATABASE_URL
+.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -33,6 +35,14 @@ db-up: ## Start local Postgres and wait until healthy
 
 db-down: ## Stop local Postgres (data volume kept)
 	docker compose down
+
+migrate: ## Apply pending migrations to DATABASE_URL (default: local Postgres)
+	pnpm node-pg-migrate up -m migrations
+
+migrate-down: ## Roll back the last migration (local database only)
+	@case "$$DATABASE_URL" in *@127.0.0.1:*|*@localhost:*) ;; \
+	  *) echo 'migrate-down only runs against a local database'; exit 1 ;; esac
+	pnpm node-pg-migrate down -m migrations
 
 audit: ## Dependency advisories (high+) and a secret scan of the full git history
 	pnpm audit --prod --audit-level high
