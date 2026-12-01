@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { ItemInput } from "../db/items.js";
-import type { HttpRequest } from "../http/client.js";
+import {
+	type HttpRequest,
+	type HttpResponse,
+	RateLimited,
+} from "../http/client.js";
 import type { Logger } from "../log.js";
 import { PermanentError } from "../queue/jobs.js";
 import type { Connector } from "./types.js";
@@ -11,6 +15,10 @@ const MAX_BODY_CHARS = 64 * 1024;
 // updated in the same second as the last one is never missed. Re-fetching
 // it is harmless: the upsert sees an unchanged hash.
 const OVERLAP_MS = 1_000;
+
+// Below this many calls left, stop and resume at the reset instead of
+// spending the last of the hourly budget.
+const MIN_REMAINING = 50;
 
 export const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 // owner/name; a name of "." or ".." would change the request path.
@@ -77,10 +85,56 @@ function nextLink(header: string | null): URL | null {
 	return next;
 }
 
+function resetTime(res: HttpResponse, now: number): Date {
+	const reset = res.headers.get("x-ratelimit-reset");
+	return reset && /^\d+$/.test(reset)
+		? new Date(Number(reset) * 1000)
+		: new Date(now + 60_000);
+}
+
+// A 403/429 is a rate limit when GitHub says when to come back: Retry-After
+// (secondary limit) or zero calls remaining (primary limit).
+function rateLimitedUntil(res: HttpResponse, now: number): Date | null {
+	const retryAfter = res.headers.get("retry-after");
+	if (retryAfter && /^\d+$/.test(retryAfter)) {
+		return new Date(now + Number(retryAfter) * 1000);
+	}
+	if (res.headers.get("x-ratelimit-remaining") === "0")
+		return resetTime(res, now);
+	return null;
+}
+
+function checkStatus(res: HttpResponse, repo: string, now: number): void {
+	if (res.status === 200) return;
+	if (res.status === 401) {
+		throw new PermanentError(
+			"GitHub rejected the token (401); reconnect the source",
+		);
+	}
+	if (res.status === 403 || res.status === 429) {
+		const until = rateLimitedUntil(res, now);
+		if (until) throw new RateLimited(until);
+		if (res.status === 403) {
+			throw new PermanentError(
+				`the token cannot read ${repo} (403); check its repository access`,
+			);
+		}
+	}
+	if (res.status === 404) {
+		throw new PermanentError(
+			`repository ${repo} not found or not visible to the token (404)`,
+			"failing",
+		);
+	}
+	throw new Error(`GitHub ${repo}: HTTP ${res.status}`);
+}
+
 export function createGithubConnector(deps: {
 	request: HttpRequest;
 	logger?: Logger;
+	now?: () => number;
 }): Connector<GithubCursor> {
+	const now = deps.now ?? Date.now;
 	return {
 		kind: "github",
 
@@ -96,6 +150,8 @@ export function createGithubConnector(deps: {
 				"x-github-api-version": "2022-11-28",
 			};
 			const cursor: GithubCursor = structuredClone(ctx.cursor ?? { repos: {} });
+			// Calls left this hour, from the last response; checked before every request.
+			let budget: { remaining: number; reset: Date } | undefined;
 
 			for (const repo of settings.data.repos) {
 				const previous = cursor.repos[repo] ?? {};
@@ -113,6 +169,9 @@ export function createGithubConnector(deps: {
 
 				while (url) {
 					if (ctx.signal.aborted) throw new Error("sync aborted");
+					if (budget && budget.remaining < MIN_REMAINING) {
+						throw new RateLimited(budget.reset);
+					}
 					const res = await deps.request(url.href, {
 						headers:
 							first && previous.etag
@@ -120,10 +179,15 @@ export function createGithubConnector(deps: {
 								: headers,
 					});
 					// Nothing changed since the last full pass; doesn't count against the rate limit.
-					if (first && res.status === 304) break;
-					if (res.status !== 200) {
-						throw new Error(`GitHub ${repo}: HTTP ${res.status}`);
+					const remaining = res.headers.get("x-ratelimit-remaining");
+					if (remaining !== null && /^\d+$/.test(remaining)) {
+						budget = {
+							remaining: Number(remaining),
+							reset: resetTime(res, now()),
+						};
 					}
+					if (first && res.status === 304) break;
+					checkStatus(res, repo, now());
 					if (first) etag = res.headers.get("etag") ?? undefined;
 
 					const records: unknown = JSON.parse(res.body.toString("utf8"));

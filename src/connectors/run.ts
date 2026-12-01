@@ -3,6 +3,7 @@ import { type Cipher, DecryptError } from "../core/crypto.js";
 import { loadCredential } from "../db/credentials.js";
 import { type UpsertResult, upsertItems } from "../db/items.js";
 import { forWorkspace } from "../db/repo.js";
+import { RateLimited } from "../http/client.js";
 import { PermanentError } from "../queue/jobs.js";
 import type { Connector } from "./types.js";
 
@@ -101,6 +102,12 @@ export async function runSync<Cursor>(options: {
 		await repo.setSourceStatus(sourceId, "healthy", null);
 		return total;
 	} catch (err) {
+		// A rate limit is a pause, not a failure: the job is re-queued for the
+		// reset time and everything stored so far stays stored.
+		if (err instanceof RateLimited) {
+			await repo.setSourceStatus(sourceId, "healthy", null);
+			throw err;
+		}
 		const status = err instanceof PermanentError ? err.status : "failing";
 		await repo.setSourceStatus(
 			sourceId,
