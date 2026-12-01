@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
 export DATABASE_URL
-.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli
+.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli start
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -42,6 +42,9 @@ build: ## Compile src/ to dist/
 
 cli: build ## Run the CLI, e.g. make cli ARGS="dead list"
 	node dist/cli.js $(ARGS)
+
+start: build ## Run the service with the roles in HUB_ROLES (Ctrl-C stops it)
+	node dist/main.js
 
 migrate: ## Apply pending migrations to DATABASE_URL (default: local Postgres)
 	pnpm node-pg-migrate up -m migrations

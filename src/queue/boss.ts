@@ -8,6 +8,7 @@ import {
 	QUEUE_NAMES,
 	QUEUES,
 	type QueueName,
+	SCHEDULE_QUEUE,
 	singletonKeyOf,
 } from "./jobs.js";
 
@@ -40,17 +41,18 @@ export async function ensureQueues(
 		await boss.updateQueue(name, options);
 	}
 	await boss.createQueue(EVENT_QUEUE);
+	await boss.createQueue(SCHEDULE_QUEUE);
 }
 
 export function enqueue<Q extends QueueName>(
 	boss: PgBoss,
 	queue: Q,
 	data: JobPayloads[Q],
-	options: { startAfterSeconds?: number } = {},
+	options: { startAfter?: Date } = {},
 ): Promise<string | null> {
 	return boss.send(queue, data, {
 		singletonKey: singletonKeyOf(data),
-		startAfter: options.startAfterSeconds,
+		startAfter: options.startAfter,
 	});
 }
 

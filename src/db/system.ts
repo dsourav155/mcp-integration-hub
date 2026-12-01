@@ -1,0 +1,40 @@
+import type { Queryable } from "./pool.js";
+import type { SourceKind } from "./repo.js";
+
+// The only queries that read across workspaces. They serve the scheduler and
+// the job handler, which act for the system rather than for one tenant, and
+// they return ids and states only, never content. Everything a tenant can
+// reach goes through forWorkspace().
+
+export interface SourceRef {
+	id: string;
+	workspaceId: string;
+	kind: SourceKind;
+}
+
+// Every source that may sync now. Only needs_reconnect is left out: it waits
+// for the owner. A source stuck in "syncing" after a crash is included; the
+// queue's one-per-source rule stops it from running twice.
+export async function listSyncableSources(
+	db: Queryable,
+	kinds: readonly SourceKind[],
+): Promise<SourceRef[]> {
+	const { rows } = await db.query<SourceRef>(
+		`SELECT id, workspace_id AS "workspaceId", kind FROM sources
+		 WHERE status <> 'needs_reconnect' AND kind = ANY($1::text[])
+		 ORDER BY id`,
+		[kinds],
+	);
+	return rows;
+}
+
+export async function findSource(
+	db: Queryable,
+	id: string,
+): Promise<SourceRef | null> {
+	const { rows } = await db.query<SourceRef>(
+		`SELECT id, workspace_id AS "workspaceId", kind FROM sources WHERE id = $1`,
+		[id],
+	);
+	return rows[0] ?? null;
+}

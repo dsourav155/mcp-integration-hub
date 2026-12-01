@@ -3,11 +3,15 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
 import { GITHUB_LOGIN, GITHUB_REPO } from "./connectors/github.js";
+import { createConnectors } from "./connectors/index.js";
+import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { readSecret } from "./core/prompt.js";
 import { rotateCredentials, saveCredential } from "./db/credentials.js";
 import { createPool } from "./db/pool.js";
 import { forWorkspace } from "./db/repo.js";
+import { findSource } from "./db/system.js";
+import { createHttpClient, RateLimited } from "./http/client.js";
 import {
 	createBoss,
 	ensureQueues,
@@ -21,6 +25,7 @@ commands:
   rotate-credentials   re-encrypt every stored credential with the first key in HUB_ENCRYPTION_KEYS
   dead list            list jobs that failed every retry
   dead replay <id>     send one dead job back to its original queue
+  sync <source-id>     run one sync now and print what changed
   source add github --workspace <id> --repos <owner/name,...> [--account <login>]
                        connect GitHub repositories; the token is read from a hidden prompt`;
 
@@ -38,6 +43,8 @@ export async function main(
 ): Promise<number> {
 	const [command, sub, arg] = argv;
 	if (command === "rotate-credentials") return rotate(env, print);
+	if (command === "sync" && sub && argv.length === 2)
+		return syncNow(sub, env, print);
 	if (command === "source" && sub === "add" && arg === "github")
 		return addGithubSource(argv.slice(3), env, print, deps);
 	if (command === "dead" && sub === "list") return dead(env, print);
@@ -81,6 +88,50 @@ async function dead(env: Env, print: Print, replayId?: string) {
 		return 1;
 	} finally {
 		await boss.stop({ graceful: false });
+		await pool.end();
+	}
+}
+
+// Runs in this process, not through the queue, so the result and timing can
+// be read straight away (first live syncs, debugging).
+async function syncNow(
+	sourceId: string,
+	env: Env,
+	print: Print,
+): Promise<number> {
+	const config = loadConfig(env);
+	const cipher = createCipher(config.secrets.encryptionKeys());
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		const source = await findSource(pool, sourceId);
+		const connector =
+			source && createConnectors({ request: createHttpClient() })[source.kind];
+		if (!source || !connector) {
+			print(`source ${sourceId} not found`);
+			return 1;
+		}
+		const started = Date.now();
+		try {
+			const r = await runSync({
+				pool,
+				cipher,
+				workspaceId: source.workspaceId,
+				sourceId,
+				connector,
+			});
+			print(
+				`synced ${sourceId}: ${r.created} created, ${r.updated} updated, ${r.deleted} deleted in ${Date.now() - started} ms`,
+			);
+			return 0;
+		} catch (err) {
+			if (err instanceof RateLimited) {
+				print(`rate limited: try again after ${err.retryAt.toISOString()}`);
+				return 1;
+			}
+			print(`sync failed: ${safeErrorMessage(err, [])}`);
+			return 1;
+		}
+	} finally {
 		await pool.end();
 	}
 }

@@ -42,6 +42,10 @@ export const QUEUE_NAMES = Object.keys(QUEUES) as QueueName[];
 // idempotent by item_id: delivery is at-least-once.
 export const EVENT_QUEUE = "events.item_changed";
 
+// Fires every 15 minutes; its handler enqueues a sync for each source.
+export const SCHEDULE_QUEUE = "sync.schedule";
+export const SCHEDULE_CRON = "*/15 * * * *";
+
 export function deadLetterOf(queue: string): string {
 	return `${queue}.dead`;
 }
