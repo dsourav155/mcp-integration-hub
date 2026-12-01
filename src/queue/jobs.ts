@@ -1,0 +1,44 @@
+// A job that throws this is completed, not retried: retrying a revoked token
+// or a deleted repository only burns attempts. The handler marks the source.
+export class PermanentError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "PermanentError";
+	}
+}
+
+export interface JobPayloads {
+	"sync.github": { sourceId: string; reason: string; target?: string };
+	"sync.gcal": { sourceId: string; reason: string };
+	"sync.crawl": { sourceId: string };
+	"inbox.process": { inboxId: number };
+}
+
+export type QueueName = keyof JobPayloads;
+
+const SYNC = { retryLimit: 5, retryDelay: 10, retryBackoff: true } as const;
+
+// Delays are in seconds. Payloads hold ids only, so a dead-lettered job
+// never carries tokens or item content.
+export const QUEUES = {
+	"sync.github": { ...SYNC, expireInSeconds: 15 * 60 },
+	"sync.gcal": { ...SYNC, expireInSeconds: 15 * 60 },
+	"sync.crawl": { ...SYNC, expireInSeconds: 30 * 60 },
+	"inbox.process": {
+		retryLimit: 8,
+		retryDelay: 5,
+		retryBackoff: true,
+		expireInSeconds: 5 * 60,
+	},
+} as const satisfies Record<QueueName, object>;
+
+export const QUEUE_NAMES = Object.keys(QUEUES) as QueueName[];
+
+export function deadLetterOf(queue: string): string {
+	return `${queue}.dead`;
+}
+
+// One queued and one active job per key: a source never syncs twice at once.
+export function singletonKeyOf(data: JobPayloads[QueueName]): string {
+	return "inboxId" in data ? String(data.inboxId) : data.sourceId;
+}

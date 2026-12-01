@@ -1,0 +1,115 @@
+import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
+import type { Queryable } from "../db/pool.js";
+import {
+	deadLetterOf,
+	type JobPayloads,
+	PermanentError,
+	QUEUE_NAMES,
+	QUEUES,
+	type QueueName,
+	singletonKeyOf,
+} from "./jobs.js";
+
+export function createBoss(
+	databaseUrl: string,
+	onError: (err: Error) => void = () => {},
+): PgBoss {
+	const boss = new PgBoss({ connectionString: databaseUrl, schema: "pgboss" });
+	// pg-boss reports background failures as events; an unhandled 'error'
+	// event would crash the process.
+	boss.on("error", onError);
+	return boss;
+}
+
+// createQueue leaves an existing queue untouched, so the policy is applied
+// again with updateQueue: a change to QUEUES reaches queues that already exist.
+// `overrides` exists for tests that need retries without waiting.
+export async function ensureQueues(
+	boss: PgBoss,
+	overrides: Partial<QueueOptions> = {},
+): Promise<void> {
+	for (const name of QUEUE_NAMES) {
+		const options = {
+			...QUEUES[name],
+			...overrides,
+			deadLetter: deadLetterOf(name),
+		};
+		await boss.createQueue(deadLetterOf(name));
+		await boss.createQueue(name, { ...options, policy: "stately" });
+		await boss.updateQueue(name, options);
+	}
+}
+
+export function enqueue<Q extends QueueName>(
+	boss: PgBoss,
+	queue: Q,
+	data: JobPayloads[Q],
+	options: { startAfterSeconds?: number } = {},
+): Promise<string | null> {
+	return boss.send(queue, data, {
+		singletonKey: singletonKeyOf(data),
+		startAfter: options.startAfterSeconds,
+	});
+}
+
+export function work<Q extends QueueName>(
+	boss: PgBoss,
+	queue: Q,
+	handler: (data: JobPayloads[Q]) => Promise<void>,
+	options: Omit<WorkOptions, "batchSize"> = {},
+): Promise<string> {
+	return boss.work<JobPayloads[Q]>(
+		queue,
+		{ ...options, batchSize: 1 },
+		async ([job]) => {
+			if (!job) return;
+			try {
+				await handler(job.data);
+			} catch (err) {
+				if (err instanceof PermanentError) return { permanent: err.message };
+				throw err;
+			}
+		},
+	);
+}
+
+export interface DeadJob {
+	id: string;
+	queue: string;
+	data: object;
+	createdOn: Date;
+}
+
+export async function listDead(boss: PgBoss): Promise<DeadJob[]> {
+	const dead: DeadJob[] = [];
+	for (const name of QUEUE_NAMES) {
+		const queue = deadLetterOf(name);
+		for (const job of await boss.findJobs<object>(queue, { queued: true })) {
+			dead.push({
+				id: job.id,
+				queue,
+				data: job.data,
+				createdOn: job.createdOn,
+			});
+		}
+	}
+	return dead;
+}
+
+// Moves one dead job back to the queue it came from and writes an audit row.
+export async function replayDead(
+	boss: PgBoss,
+	db: Queryable,
+	id: string,
+): Promise<boolean> {
+	for (const name of QUEUE_NAMES) {
+		if ((await boss.redrive(deadLetterOf(name), { ids: [id] })) === 1) {
+			await db.query(
+				"INSERT INTO audit_log (actor, action, target, result) VALUES ('owner', 'dead.replayed', $1, 'ok')",
+				[id],
+			);
+			return true;
+		}
+	}
+	return false;
+}
