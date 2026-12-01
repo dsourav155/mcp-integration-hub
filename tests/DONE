@@ -7,3 +7,4 @@ tests/integration/p0-db.test.ts
 tests/unit/p0-fixtures.test.ts
 tests/integration/p1-migrations.test.ts
 tests/integration/p1-items.test.ts
+tests/integration/p1-plumbing.test.ts

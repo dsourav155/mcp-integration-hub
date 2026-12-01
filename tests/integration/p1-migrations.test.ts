@@ -2,7 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../../src/db/migrate.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
 
-const TABLES = ["api_keys", "item_changes", "items", "sources", "workspaces"];
+const TABLES = [
+	"api_keys",
+	"audit_log",
+	"crawl_pages",
+	"credentials",
+	"inbox",
+	"item_changes",
+	"items",
+	"oauth_states",
+	"outbox",
+	"sources",
+	"sync_cursors",
+	"workspaces",
+];
 
 async function tables(db: TestDb): Promise<string[]> {
 	const { rows } = await db.pool.query<{ tablename: string }>(
