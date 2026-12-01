@@ -1,9 +1,18 @@
+import { newId } from "../core/ids.js";
 import type { Queryable } from "./pool.js";
+
+export type SourceKind = "github" | "gcal" | "crawl";
+export type SourceStatus =
+	| "new"
+	| "healthy"
+	| "syncing"
+	| "failing"
+	| "needs_reconnect";
 
 export interface Source {
 	id: string;
-	kind: string;
-	status: string;
+	kind: SourceKind;
+	status: SourceStatus;
 	settings: Record<string, unknown>;
 	lastError: string | null;
 	createdAt: Date;
@@ -38,6 +47,52 @@ const ITEM_COLUMNS = `id, source_id AS "sourceId", kind, natural_key AS "natural
 // returns null, exactly like an id that does not exist.
 export function forWorkspace(db: Queryable, workspaceId: string) {
 	return {
+		async createSource(
+			kind: SourceKind,
+			settings: Record<string, unknown>,
+		): Promise<string> {
+			const id = newId();
+			await db.query(
+				"INSERT INTO sources (id, workspace_id, kind, settings) VALUES ($2, $1, $3, $4)",
+				[workspaceId, id, kind, settings],
+			);
+			return id;
+		},
+
+		// lastError undefined keeps the current value; null clears it.
+		async setSourceStatus(
+			id: string,
+			status: SourceStatus,
+			lastError: string | null | undefined,
+		): Promise<boolean> {
+			const { rowCount } = await db.query(
+				`UPDATE sources
+				 SET status = $3, last_error = CASE WHEN $4::boolean THEN $5::text ELSE last_error END
+				 WHERE workspace_id = $1 AND id = $2`,
+				[workspaceId, id, status, lastError !== undefined, lastError ?? null],
+			);
+			return rowCount === 1;
+		},
+
+		async getCursor<C>(sourceId: string): Promise<C | null> {
+			const { rows } = await db.query<{ cursor: C }>(
+				`SELECT c.cursor FROM sync_cursors c JOIN sources s ON s.id = c.source_id
+				 WHERE s.workspace_id = $1 AND c.source_id = $2`,
+				[workspaceId, sourceId],
+			);
+			return rows[0]?.cursor ?? null;
+		},
+
+		async saveCursor(sourceId: string, cursor: unknown): Promise<void> {
+			const { rowCount } = await db.query(
+				`INSERT INTO sync_cursors (source_id, cursor)
+				 SELECT id, $3 FROM sources WHERE workspace_id = $1 AND id = $2
+				 ON CONFLICT (source_id) DO UPDATE SET cursor = excluded.cursor, updated_at = now()`,
+				[workspaceId, sourceId, JSON.stringify(cursor)],
+			);
+			if (rowCount !== 1) throw new Error("source not found");
+		},
+
 		async listSources(): Promise<Source[]> {
 			const { rows } = await db.query<Source>(
 				`SELECT ${SOURCE_COLUMNS} FROM sources WHERE workspace_id = $1 ORDER BY created_at, id`,

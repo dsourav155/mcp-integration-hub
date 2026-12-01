@@ -1,7 +1,11 @@
 // A job that throws this is completed, not retried: retrying a revoked token
-// or a deleted repository only burns attempts. The handler marks the source.
+// or a deleted repository only burns attempts. `status` is what the source
+// becomes: needs_reconnect for auth problems, failing for anything else.
 export class PermanentError extends Error {
-	constructor(message: string) {
+	constructor(
+		message: string,
+		readonly status: "needs_reconnect" | "failing" = "needs_reconnect",
+	) {
 		super(message);
 		this.name = "PermanentError";
 	}

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
 export DATABASE_URL
-.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down
+.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -35,6 +35,13 @@ db-up: ## Start local Postgres and wait until healthy
 
 db-down: ## Stop local Postgres (data volume kept)
 	docker compose down
+
+build: ## Compile src/ to dist/
+	rm -rf dist
+	pnpm tsc -p tsconfig.build.json
+
+cli: build ## Run the CLI, e.g. make cli ARGS="dead list"
+	node dist/cli.js $(ARGS)
 
 migrate: ## Apply pending migrations to DATABASE_URL (default: local Postgres)
 	pnpm node-pg-migrate up -m migrations

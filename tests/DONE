@@ -18,3 +18,6 @@ tests/unit/p1-backoff.test.ts
 tests/integration/p1-queue.test.ts
 tests/integration/p1-outbox.test.ts
 tests/unit/p2-http-client.test.ts
+tests/unit/p2-secret-prompt.test.ts
+tests/integration/p2-connector.test.ts
+tests/integration/p2-source-cli.test.ts
