@@ -12,3 +12,5 @@ tests/unit/p1-ids.test.ts
 tests/integration/p1-repo.test.ts
 tests/unit/p1-hash.test.ts
 tests/integration/p1-upsert.test.ts
+tests/unit/p1-crypto.test.ts
+tests/integration/p1-credentials.test.ts
