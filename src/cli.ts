@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
+import { GITHUB_LOGIN, GITHUB_REPO } from "./connectors/github.js";
 import { createCipher } from "./core/crypto.js";
 import { readSecret } from "./core/prompt.js";
 import { rotateCredentials, saveCredential } from "./db/credentials.js";
@@ -83,9 +84,6 @@ async function dead(env: Env, print: Print, replayId?: string) {
 		await pool.end();
 	}
 }
-
-const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/;
-const GITHUB_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 const githubSourceArgs = z
 	.object({

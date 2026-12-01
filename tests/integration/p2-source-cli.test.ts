@@ -97,6 +97,8 @@ describe("p2 cli source add github", () => {
 			["--workspace", "ws_a"],
 			["--workspace", "ws_a", "--repos", "not-a-repo"],
 			["--workspace", "ws_a", "--repos", "o/r;rm -rf"],
+			["--workspace", "ws_a", "--repos", "octo/.."],
+			["--workspace", "ws_a", "--repos", "octo/."],
 			["--repos", "o/r"],
 			[
 				"--workspace",
