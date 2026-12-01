@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../../src/db/migrate.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
 
-const TENANCY_TABLES = ["api_keys", "sources", "workspaces"];
+const TABLES = ["api_keys", "item_changes", "items", "sources", "workspaces"];
 
 async function tables(db: TestDb): Promise<string[]> {
 	const { rows } = await db.pool.query<{ tablename: string }>(
@@ -33,13 +33,13 @@ describe("p1 migrations", () => {
 
 	it("runs up, down and up again cleanly", async () => {
 		await migrate(db.url, "up");
-		expect(await tables(db)).toEqual(TENANCY_TABLES);
+		expect(await tables(db)).toEqual(TABLES);
 
 		await migrate(db.url, "down");
 		expect(await tables(db)).toEqual([]);
 
 		await migrate(db.url, "up");
-		expect(await tables(db)).toEqual(TENANCY_TABLES);
+		expect(await tables(db)).toEqual(TABLES);
 	});
 
 	it("gives every table a created_at timestamp", async () => {
@@ -49,7 +49,7 @@ describe("p1 migrations", () => {
 			   AND data_type = 'timestamp with time zone' AND is_nullable = 'NO'
 			 ORDER BY table_name`,
 		);
-		expect(rows.map((r) => r.table_name)).toEqual(TENANCY_TABLES);
+		expect(rows.map((r) => r.table_name)).toEqual(TABLES);
 	});
 
 	describe("constraints", () => {
