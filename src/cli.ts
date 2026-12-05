@@ -8,11 +8,17 @@ import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { readSecret } from "./core/prompt.js";
 import { issueConnectToken } from "./db/connect-tokens.js";
-import { rotateCredentials, saveCredential } from "./db/credentials.js";
+import {
+	loadCredential,
+	rotateCredentials,
+	saveCredential,
+} from "./db/credentials.js";
 import { createPool } from "./db/pool.js";
+import { purgeSource } from "./db/purge.js";
 import { forWorkspace } from "./db/repo.js";
 import { findSource } from "./db/system.js";
 import { createHttpClient, RateLimited } from "./http/client.js";
+import { revokeGoogleAccess } from "./oauth/google.js";
 import {
 	createBoss,
 	ensureQueues,
@@ -29,6 +35,8 @@ commands:
   sync <source-id>     run one sync now and print what changed
   source add github --workspace <id> --repos <owner/name,...> [--account <login>]
                        connect GitHub repositories; the token is read from a hidden prompt
+  source delete <id> --workspace <id> --yes
+                       delete a source and all its data, and revoke Google access
   connect google --workspace <id>
                        print a one-time link (10 minutes) that starts Google Calendar consent`;
 
@@ -50,6 +58,8 @@ export async function main(
 		return syncNow(sub, env, print);
 	if (command === "source" && sub === "add" && arg === "github")
 		return addGithubSource(argv.slice(3), env, print, deps);
+	if (command === "source" && sub === "delete" && arg)
+		return deleteSource(arg, argv.slice(3), env, print);
 	if (command === "connect" && sub === "google")
 		return connectGoogle(argv.slice(2), env, print);
 	if (command === "dead" && sub === "list") return dead(env, print);
@@ -226,6 +236,74 @@ async function addGithubSource(
 		throw err;
 	} finally {
 		tx.release();
+		await pool.end();
+	}
+}
+
+async function deleteSource(
+	sourceId: string,
+	args: readonly string[],
+	env: Env,
+	print: Print,
+): Promise<number> {
+	let workspace: string;
+	let yes: boolean;
+	try {
+		const { values } = parseArgs({
+			args: [...args],
+			options: { workspace: { type: "string" }, yes: { type: "boolean" } },
+			strict: true,
+		});
+		workspace = z.string().min(1).parse(values.workspace);
+		yes = values.yes === true;
+	} catch {
+		print(USAGE);
+		return 2;
+	}
+	if (!yes) {
+		print(
+			`this permanently deletes source ${sourceId} and all its data; add --yes to confirm`,
+		);
+		return 2;
+	}
+
+	const config = loadConfig(env);
+	const cipher = createCipher(config.secrets.encryptionKeys());
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		// Read before deleting, for the revoke afterwards. A credential that
+		// can't be decrypted doesn't stop the delete.
+		const stored = await loadCredential(
+			pool,
+			cipher,
+			workspace,
+			sourceId,
+		).catch(() => null);
+		const purged = await purgeSource(pool, workspace, sourceId);
+		if (!purged) {
+			print(`source ${sourceId} not found`);
+			return 1;
+		}
+		print(
+			`deleted source ${sourceId} (${purged.kind}): ${purged.items} items, ${purged.changes} changes`,
+		);
+		if (purged.kind === "gcal") {
+			const revoked =
+				stored !== null &&
+				(await revokeGoogleAccess(createHttpClient(), stored));
+			print(
+				revoked
+					? "Google access revoked"
+					: "could not revoke Google access; remove it at https://myaccount.google.com/permissions",
+			);
+		}
+		if (purged.kind === "github") {
+			print(
+				"also delete the token on GitHub: https://github.com/settings/personal-access-tokens",
+			);
+		}
+		return 0;
+	} finally {
 		await pool.end();
 	}
 }

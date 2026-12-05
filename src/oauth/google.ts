@@ -320,3 +320,29 @@ function googleError(body: Buffer): string | undefined {
 		return undefined;
 	}
 }
+
+export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+// Revoking the refresh token ends the whole grant. Best effort: false when
+// the stored tokens are unreadable or Google doesn't confirm.
+export async function revokeGoogleAccess(
+	request: HttpRequest,
+	storedTokens: string,
+): Promise<boolean> {
+	let token: string;
+	try {
+		token = StoredTokens.parse(JSON.parse(storedTokens)).refresh_token;
+	} catch {
+		return false;
+	}
+	try {
+		const res = await request(GOOGLE_REVOKE_URL, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ token }).toString(),
+		});
+		return res.status === 200;
+	} catch {
+		return false;
+	}
+}
