@@ -110,7 +110,14 @@ async function syncNow(
 	try {
 		const source = await findSource(pool, sourceId);
 		const connector =
-			source && createConnectors({ request: createHttpClient() })[source.kind];
+			source &&
+			createConnectors({
+				request: createHttpClient(),
+				google: {
+					clientId: config.googleClientId,
+					clientSecret: config.secrets.googleClientSecret(),
+				},
+			})[source.kind];
 		if (!source || !connector) {
 			print(`source ${sourceId} not found`);
 			return 1;

@@ -27,3 +27,5 @@ tests/integration/p2-worker.test.ts
 tests/integration/p3-oauth-start.test.ts
 tests/integration/p3-oauth-callback.test.ts
 tests/integration/p3-token-refresh.test.ts
+tests/unit/p3-html-text.test.ts
+tests/integration/p3-gcal.test.ts

@@ -36,6 +36,10 @@ export async function start(
 			connectors: createConnectors({
 				request: createHttpClient({ logger }),
 				logger,
+				google: {
+					clientId: config.googleClientId,
+					clientSecret: config.secrets.googleClientSecret(),
+				},
 			}),
 			logger,
 		});
