@@ -1,10 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
+import type pg from "pg";
+import { z } from "zod";
 import type { Cipher, EncryptedRecord } from "../core/crypto.js";
+import { newId } from "../core/ids.js";
+import { saveCredential } from "../db/credentials.js";
 import type { Queryable } from "../db/pool.js";
+import type { HttpRequest } from "../http/client.js";
+import type { Logger } from "../log.js";
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const CALENDAR_SCOPE =
 	"https://www.googleapis.com/auth/calendar.readonly";
+export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const CALLBACK_PATH = "/oauth/google/callback";
 
 const NONCE_BYTES = 12;
@@ -81,4 +88,136 @@ export async function loadCodeVerifier(
 	);
 	const enc = rows[0]?.code_verifier_enc;
 	return enc ? cipher.decrypt(unpack(enc), state) : null;
+}
+
+const TokenResponse = z.object({
+	access_token: z.string().min(1),
+	refresh_token: z.string().min(1),
+	expires_in: z.number().int().positive(),
+	scope: z.string(),
+});
+
+export type ConsentResult =
+	| { ok: true; sourceId: string }
+	| {
+			ok: false;
+			reason:
+				| "invalid_state"
+				| "declined"
+				| "exchange_failed"
+				| "scope_missing";
+	  };
+
+// Finishes a consent attempt. The state is marked used in the same
+// transaction that stores the tokens, so it can complete only once; if the
+// exchange fails nothing is stored and the state is left as it was.
+export async function completeGoogleConsent(
+	pool: pg.Pool,
+	cipher: Cipher,
+	request: HttpRequest,
+	input: {
+		state: string;
+		code: string | undefined;
+		declined: boolean;
+		clientId: string;
+		clientSecret: string;
+		publicUrl: string;
+	},
+	logger?: Logger,
+): Promise<ConsentResult> {
+	const tx = await pool.connect();
+	const fail = async (
+		reason: Exclude<ConsentResult, { ok: true }>["reason"],
+	) => {
+		await tx.query("ROLLBACK");
+		return { ok: false as const, reason };
+	};
+	try {
+		await tx.query("BEGIN");
+		const { rows } = await tx.query<{
+			workspace_id: string;
+			code_verifier_enc: Buffer;
+		}>(
+			`UPDATE oauth_states SET used_at = now()
+			 WHERE state = $1 AND used_at IS NULL AND expires_at > now()
+			 RETURNING workspace_id, code_verifier_enc`,
+			[input.state],
+		);
+		const row = rows[0];
+		if (!row) return await fail("invalid_state");
+		if (input.declined || !input.code) {
+			// Burn the state: this attempt is over.
+			await tx.query("COMMIT");
+			return { ok: false, reason: "declined" };
+		}
+		const verifier = cipher.decrypt(unpack(row.code_verifier_enc), input.state);
+
+		let tokens: z.infer<typeof TokenResponse>;
+		try {
+			const res = await request(GOOGLE_TOKEN_URL, {
+				method: "POST",
+				headers: {
+					"content-type": "application/x-www-form-urlencoded",
+					accept: "application/json",
+				},
+				body: new URLSearchParams({
+					grant_type: "authorization_code",
+					code: input.code,
+					code_verifier: verifier,
+					client_id: input.clientId,
+					client_secret: input.clientSecret,
+					redirect_uri: new URL(CALLBACK_PATH, input.publicUrl).href,
+				}).toString(),
+			});
+			if (res.status !== 200) {
+				logger?.warn({ status: res.status }, "google code exchange refused");
+				return await fail("exchange_failed");
+			}
+			tokens = TokenResponse.parse(JSON.parse(res.body.toString("utf8")));
+		} catch (err) {
+			logger?.warn(
+				{ error: (err as Error).name },
+				"google code exchange failed",
+			);
+			return await fail("exchange_failed");
+		}
+		if (!tokens.scope.split(" ").includes(CALENDAR_SCOPE)) {
+			return await fail("scope_missing");
+		}
+
+		// One calendar source per workspace: reconnecting reuses it.
+		const { rows: src } = await tx.query<{ id: string }>(
+			`INSERT INTO sources (id, workspace_id, kind, settings)
+			 VALUES ($1, $2, 'gcal', '{"account":"primary"}')
+			 ON CONFLICT (workspace_id, kind, (settings->>'account'))
+			 DO UPDATE SET status = 'new', last_error = NULL
+			 RETURNING id`,
+			[newId(), row.workspace_id],
+		);
+		const sourceId = src[0]?.id as string;
+		await saveCredential(
+			tx,
+			cipher,
+			row.workspace_id,
+			sourceId,
+			JSON.stringify({
+				access_token: tokens.access_token,
+				refresh_token: tokens.refresh_token,
+				expires_at: new Date(
+					Date.now() + tokens.expires_in * 1000,
+				).toISOString(),
+			}),
+		);
+		await tx.query(
+			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.connected', $2, 'ok')",
+			[row.workspace_id, sourceId],
+		);
+		await tx.query("COMMIT");
+		return { ok: true, sourceId };
+	} catch (err) {
+		await tx.query("ROLLBACK");
+		throw err;
+	} finally {
+		tx.release();
+	}
 }

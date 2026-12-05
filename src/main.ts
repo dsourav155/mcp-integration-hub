@@ -47,6 +47,8 @@ export async function start(
 			cipher,
 			publicUrl: config.publicUrl,
 			googleClientId: config.googleClientId,
+			googleClientSecret: config.secrets.googleClientSecret,
+			request: createHttpClient({ logger }),
 			logger,
 		});
 		// Reachable from outside only in production (behind the host's proxy).
