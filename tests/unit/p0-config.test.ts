@@ -29,6 +29,23 @@ describe("p0 config", () => {
 		expect(() => loadConfig({ ...base, PATH: "/usr/bin" })).not.toThrow();
 	});
 
+	it("treats empty values (as in a copied .env.example) as unset", () => {
+		const c = loadConfig({
+			...base,
+			HUB_PORT: "",
+			GOOGLE_CLIENT_ID: "",
+			GITHUB_WEBHOOK_SECRET: "",
+			OTEL_EXPORTER_OTLP_ENDPOINT: "",
+		});
+		expect(c.port).toBe(8080);
+		expect(c.googleClientId).toBeUndefined();
+		expect(c.otelEndpoint).toBeUndefined();
+		expect(c.secrets.githubWebhookSecret()).toBeUndefined();
+		expect(() => loadConfig({ ...base, DATABASE_URL: "" })).toThrow(
+			"DATABASE_URL",
+		);
+	});
+
 	it("rejects invalid values", () => {
 		expect(() => loadConfig({ ...base, HUB_PORT: "abc" })).toThrow("HUB_PORT");
 		expect(() => loadConfig({ ...base, HUB_ROLES: "api,admin" })).toThrow(

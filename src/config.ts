@@ -94,7 +94,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 		throw new ConfigError(`unknown config variable(s): ${unknown.join(", ")}`);
 	}
 
-	const parsed = schema.safeParse(env);
+	// An empty value (`NAME=` in a .env file) means "not set".
+	const set = Object.fromEntries(
+		Object.entries(env).filter(([, value]) => value !== ""),
+	);
+	const parsed = schema.safeParse(set);
 	if (!parsed.success) {
 		const problems = parsed.error.issues.map(
 			(i) => `${i.path.join(".") || "config"}: ${i.message}`,
