@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { type Cipher, DecryptError } from "../core/crypto.js";
-import { loadCredential } from "../db/credentials.js";
+import { loadCredential, saveCredential } from "../db/credentials.js";
 import { type UpsertResult, upsertItems } from "../db/items.js";
 import { forWorkspace } from "../db/repo.js";
 import { RateLimited } from "../http/client.js";
@@ -64,6 +64,10 @@ export async function runSync<Cursor>(options: {
 		handedOut.push(token);
 		return token;
 	};
+	const saveCreds = async (plaintext: string) => {
+		handedOut.push(plaintext);
+		await saveCredential(pool, cipher, workspaceId, sourceId, plaintext);
+	};
 
 	// Items, change log, outbox and cursor commit together or not at all, so
 	// the cursor can never move past data that wasn't stored.
@@ -95,6 +99,7 @@ export async function runSync<Cursor>(options: {
 				source,
 				cursor: await repo.getCursor<Cursor>(sourceId),
 				creds,
+				saveCreds,
 				signal: options.signal ?? new AbortController().signal,
 			},
 			emit,
@@ -114,6 +119,13 @@ export async function runSync<Cursor>(options: {
 			status,
 			safeErrorMessage(err, handedOut),
 		);
+		// Audited when the source first needs the owner, not on every retry.
+		if (status === "needs_reconnect" && source.status !== "needs_reconnect") {
+			await pool.query(
+				"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'system', 'source.needs_reconnect', $2, 'error')",
+				[workspaceId, sourceId],
+			);
+		}
 		throw err;
 	}
 }

@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { z } from "zod";
+import type { SyncContext } from "../connectors/types.js";
 import type { Cipher, EncryptedRecord } from "../core/crypto.js";
 import { newId } from "../core/ids.js";
 import { saveCredential } from "../db/credentials.js";
 import type { Queryable } from "../db/pool.js";
 import type { HttpRequest } from "../http/client.js";
 import type { Logger } from "../log.js";
+import { PermanentError } from "../queue/jobs.js";
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const CALENDAR_SCOPE =
@@ -219,5 +221,102 @@ export async function completeGoogleConsent(
 		throw err;
 	} finally {
 		tx.release();
+	}
+}
+
+const StoredTokens = z.object({
+	access_token: z.string().min(1),
+	refresh_token: z.string().min(1),
+	expires_at: z.iso.datetime(),
+});
+
+const RefreshResponse = z.object({
+	access_token: z.string().min(1),
+	expires_in: z.number().int().positive(),
+	refresh_token: z.string().min(1).optional(),
+});
+
+const REFRESH_EARLY_MS = 60_000;
+
+// Returns a function that gives a sync a usable access token: the stored one
+// while it has more than 60 s left, otherwise a refreshed one (saved back).
+// Revoked or expired consent (invalid_grant) needs the owner to reconnect.
+export function createGoogleTokens(deps: {
+	request: HttpRequest;
+	clientId: string;
+	clientSecret: string;
+	now?: () => number;
+	logger?: Logger;
+}) {
+	const now = deps.now ?? Date.now;
+	return async (
+		ctx: Pick<SyncContext<unknown>, "creds" | "saveCreds">,
+	): Promise<string> => {
+		let tokens: z.infer<typeof StoredTokens>;
+		try {
+			tokens = StoredTokens.parse(JSON.parse(await ctx.creds()));
+		} catch (err) {
+			if (err instanceof PermanentError) throw err;
+			throw new PermanentError(
+				"stored Google tokens are unreadable; reconnect",
+			);
+		}
+		if (Date.parse(tokens.expires_at) - REFRESH_EARLY_MS > now()) {
+			return tokens.access_token;
+		}
+
+		const res = await deps.request(GOOGLE_TOKEN_URL, {
+			method: "POST",
+			headers: {
+				"content-type": "application/x-www-form-urlencoded",
+				accept: "application/json",
+			},
+			body: new URLSearchParams({
+				grant_type: "refresh_token",
+				refresh_token: tokens.refresh_token,
+				client_id: deps.clientId,
+				client_secret: deps.clientSecret,
+			}).toString(),
+		});
+		if (res.status !== 200) {
+			const error = googleError(res.body);
+			deps.logger?.warn(
+				{ status: res.status, error },
+				"google token refresh refused",
+			);
+			if (error === "invalid_grant") {
+				throw new PermanentError(
+					"Google access was revoked or has expired; reconnect the calendar",
+				);
+			}
+			if (res.status >= 400 && res.status < 500) {
+				throw new PermanentError(
+					`Google refused the token refresh (${error ?? res.status})`,
+					"failing",
+				);
+			}
+			throw new Error(`Google token refresh failed with ${res.status}`);
+		}
+		const fresh = RefreshResponse.parse(JSON.parse(res.body.toString("utf8")));
+		const next = {
+			access_token: fresh.access_token,
+			refresh_token: fresh.refresh_token ?? tokens.refresh_token,
+			expires_at: new Date(now() + fresh.expires_in * 1000).toISOString(),
+		};
+		await ctx.saveCreds(JSON.stringify(next));
+		return next.access_token;
+	};
+}
+
+// The OAuth error code only (e.g. "invalid_grant"); never the description.
+function googleError(body: Buffer): string | undefined {
+	try {
+		const code = (JSON.parse(body.toString("utf8")) as { error?: unknown })
+			.error;
+		return typeof code === "string" && /^[a-z_]{1,40}$/.test(code)
+			? code
+			: undefined;
+	} catch {
+		return undefined;
 	}
 }

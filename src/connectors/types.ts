@@ -7,6 +7,8 @@ export interface SyncContext<Cursor> {
 	cursor: Cursor | null;
 	/** Decrypts the source's credential on demand, inside the sync only. */
 	creds: () => Promise<string>;
+	/** Replaces the stored credential, e.g. after an OAuth token refresh. */
+	saveCreds: (plaintext: string) => Promise<void>;
 	signal: AbortSignal;
 }
 
