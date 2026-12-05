@@ -24,3 +24,4 @@ tests/integration/p2-source-cli.test.ts
 tests/integration/p2-github.test.ts
 tests/integration/p2-github-limits.test.ts
 tests/integration/p2-worker.test.ts
+tests/integration/p3-oauth-start.test.ts

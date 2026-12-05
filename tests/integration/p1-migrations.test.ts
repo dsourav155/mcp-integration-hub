@@ -5,6 +5,7 @@ import { createTestDb, type TestDb } from "../helpers/db.js";
 const TABLES = [
 	"api_keys",
 	"audit_log",
+	"connect_tokens",
 	"crawl_pages",
 	"credentials",
 	"inbox",

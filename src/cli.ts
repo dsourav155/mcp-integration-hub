@@ -7,6 +7,7 @@ import { createConnectors } from "./connectors/index.js";
 import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { readSecret } from "./core/prompt.js";
+import { issueConnectToken } from "./db/connect-tokens.js";
 import { rotateCredentials, saveCredential } from "./db/credentials.js";
 import { createPool } from "./db/pool.js";
 import { forWorkspace } from "./db/repo.js";
@@ -27,7 +28,9 @@ commands:
   dead replay <id>     send one dead job back to its original queue
   sync <source-id>     run one sync now and print what changed
   source add github --workspace <id> --repos <owner/name,...> [--account <login>]
-                       connect GitHub repositories; the token is read from a hidden prompt`;
+                       connect GitHub repositories; the token is read from a hidden prompt
+  connect google --workspace <id>
+                       print a one-time link (10 minutes) that starts Google Calendar consent`;
 
 type Env = Record<string, string | undefined>;
 type Print = (line: string) => void;
@@ -47,6 +50,8 @@ export async function main(
 		return syncNow(sub, env, print);
 	if (command === "source" && sub === "add" && arg === "github")
 		return addGithubSource(argv.slice(3), env, print, deps);
+	if (command === "connect" && sub === "google")
+		return connectGoogle(argv.slice(2), env, print);
 	if (command === "dead" && sub === "list") return dead(env, print);
 	if (command === "dead" && sub === "replay" && arg)
 		return dead(env, print, arg);
@@ -209,6 +214,52 @@ async function addGithubSource(
 		}
 		if (code === "23505") {
 			print(`a github source for account ${account} already exists`);
+			return 1;
+		}
+		throw err;
+	} finally {
+		tx.release();
+		await pool.end();
+	}
+}
+
+async function connectGoogle(
+	args: readonly string[],
+	env: Env,
+	print: Print,
+): Promise<number> {
+	let workspace: string;
+	try {
+		const { values } = parseArgs({
+			args: [...args],
+			options: { workspace: { type: "string" } },
+			strict: true,
+		});
+		workspace = z.string().min(1).parse(values.workspace);
+	} catch {
+		print(USAGE);
+		return 2;
+	}
+
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	const tx = await pool.connect();
+	try {
+		await tx.query("BEGIN");
+		const token = await issueConnectToken(tx, workspace);
+		await tx.query(
+			"INSERT INTO audit_log (workspace_id, actor, action, result) VALUES ($1, 'owner', 'connect_token.issued', 'ok')",
+			[workspace],
+		);
+		await tx.query("COMMIT");
+		const link = new URL("/oauth/google/start", config.publicUrl);
+		link.searchParams.set("token", token);
+		print(`open this link within 10 minutes (it works once):\n${link.href}`);
+		return 0;
+	} catch (err) {
+		await tx.query("ROLLBACK");
+		if ((err as { code?: string }).code === "23503") {
+			print(`workspace ${workspace} not found`);
 			return 1;
 		}
 		throw err;

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { buildApp } from "./api/app.js";
 import { loadConfig } from "./config.js";
 import { createConnectors } from "./connectors/index.js";
 import { createCipher } from "./core/crypto.js";
@@ -9,8 +10,8 @@ import { createLogger } from "./log.js";
 import { createBoss } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
-// Starts the roles in HUB_ROLES in one process. Only the worker role exists
-// so far; api and mcp are accepted and started once they're built.
+// Starts the roles in HUB_ROLES in one process. The mcp role is accepted
+// and started once it's built.
 export async function start(
 	env: Record<string, string | undefined>,
 ): Promise<() => Promise<void>> {
@@ -25,12 +26,13 @@ export async function start(
 	);
 	await boss.start();
 
+	const cipher = createCipher(config.secrets.encryptionKeys());
 	const stops: (() => Promise<void>)[] = [];
 	if (config.roles.includes("worker")) {
 		const worker = await startWorker({
 			pool,
 			boss,
-			cipher: createCipher(config.secrets.encryptionKeys()),
+			cipher,
 			connectors: createConnectors({
 				request: createHttpClient({ logger }),
 				logger,
@@ -38,6 +40,20 @@ export async function start(
 			logger,
 		});
 		stops.push(() => worker.stop());
+	}
+	if (config.roles.includes("api")) {
+		const app = buildApp({
+			pool,
+			cipher,
+			publicUrl: config.publicUrl,
+			googleClientId: config.googleClientId,
+			logger,
+		});
+		// Reachable from outside only in production (behind the host's proxy).
+		const host = config.production ? "0.0.0.0" : "127.0.0.1";
+		await app.listen({ port: config.port, host });
+		logger.info({ host, port: config.port }, "api listening");
+		stops.unshift(() => app.close());
 	}
 	logger.info({ roles: config.roles }, "started");
 
