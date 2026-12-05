@@ -70,3 +70,9 @@ differ. The gap between prediction and result is where the learning is.
   - The 1 s `since` overlap assumes the list is consistent when read, and it isn't. An issue updated just before a sync but not yet visible, while a newer issue is, would fall behind the cursor and be missed until it changes again.
   - Widen the overlap to cover the lag. Re-fetched items cost nothing, because the idempotent upsert writes no changes for them.
   - Requests per repository could run in parallel if sync time ever matters.
+- **Follow-up (same day):**
+  - The overlap is now 5 minutes. A test reproduces the lag: an issue that appears late, behind a newer one, is picked up on the next sync.
+  - Live, I commented on issue #1 to bump its `updated_at`. Five syncs in a row used 0, 1, 1, 1 and 0 requests.
+  - The first sync got a 304, because the list still lagged.
+  - The next one saw the change and moved `since` to exactly 5 minutes before the new `updated_at`. It wrote 0 updates, since a comment doesn't change the stored fields.
+  - The same query then got a 200 twice more before settling on a 304. The ETag only stabilises once GitHub's replicas agree, which costs a couple of extra requests per change. Nothing is missed.

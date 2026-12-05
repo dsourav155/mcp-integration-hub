@@ -11,10 +11,12 @@ import type { Connector } from "./types.js";
 
 const API = "https://api.github.com";
 const MAX_BODY_CHARS = 64 * 1024;
-// The next `since` starts 1 s before the newest update seen, so an issue
-// updated in the same second as the last one is never missed. Re-fetching
-// it is harmless: the upsert sees an unchanged hash.
-const OVERLAP_MS = 1_000;
+// The next `since` starts 5 minutes before the newest update seen. GitHub's
+// issue list can lag behind writes by seconds, so an issue updated just
+// before a newer one may only show up on a later sync; the overlap keeps it
+// in range. Re-fetching is cheap: the upsert ignores unchanged items, and an
+// unchanged query still gets a free 304.
+const OVERLAP_MS = 5 * 60_000;
 
 // Below this many calls left, stop and resume at the reset instead of
 // spending the last of the hourly budget.

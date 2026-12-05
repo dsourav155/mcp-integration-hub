@@ -15,6 +15,9 @@ import { fixtureJson, useMockServer } from "../helpers/msw.js";
 
 const API = "https://api.github.com";
 const TOKEN = "github_pat_fixtureToken_0123456789";
+// GitHub's issue list can lag behind writes by seconds, so each sync asks
+// again from 5 minutes before the newest update it has seen.
+const OVERLAP_MS = 5 * 60_000;
 const cipher = createCipher([{ kid: "k1", key: randomBytes(32) }]);
 type Issue = Record<string, unknown> & { number: number; updated_at: string };
 
@@ -143,7 +146,7 @@ describe("p2 GitHub incremental sync", () => {
 		const last = all[249]?.updated_at as string;
 		const c = await cursor();
 		expect(c?.repos["octo/hub"]?.since).toBe(
-			new Date(Date.parse(last) - 1000).toISOString(),
+			new Date(Date.parse(last) - OVERLAP_MS).toISOString(),
 		);
 		expect(c?.repos["octo/hub"]?.etag).toMatch(/^"all\|/);
 	});
@@ -162,7 +165,7 @@ describe("p2 GitHub incremental sync", () => {
 		expect(await counts()).toEqual(before);
 	});
 
-	it("re-fetches the overlap second without recording new changes", async () => {
+	it("re-fetches the overlap window without recording new changes", async () => {
 		const all = Array.from({ length: 3 }, (_, i) => issue(i + 1));
 		const seen = serveRepo(all);
 		await sync();
@@ -172,10 +175,31 @@ describe("p2 GitHub incremental sync", () => {
 		expect(seen[1]).toMatchObject({
 			status: 200,
 			since: new Date(
-				Date.parse(all[2]?.updated_at as string) - 1000,
+				Date.parse(all[2]?.updated_at as string) - OVERLAP_MS,
 			).toISOString(),
 		});
 		expect(await counts()).toEqual(before);
+	});
+
+	it("catches an issue that appears in the list late, behind a newer one", async () => {
+		// Issue 2 was updated before issue 3, but GitHub's list didn't show it
+		// yet when the first sync ran (seen live: about 7 s of lag).
+		const all = [issue(1), issue(2), issue(3)];
+		let lagging = true;
+		server.use(
+			http.get(issuesUrl("octo/hub"), ({ request }) => {
+				const since = new URL(request.url).searchParams.get("since");
+				const visible = all.filter(
+					(i) =>
+						!(lagging && i.number === 2) && (!since || i.updated_at >= since),
+				);
+				return HttpResponse.json(visible);
+			}),
+		);
+		expect(await sync()).toEqual({ created: 2, updated: 0, deleted: 0 });
+		lagging = false;
+		expect(await sync()).toEqual({ created: 1, updated: 0, deleted: 0 });
+		expect((await counts()).items).toBe(3);
 	});
 
 	it("records an update when an issue changes later", async () => {
@@ -286,7 +310,9 @@ describe("p2 GitHub incremental sync", () => {
 		expect((await counts()).items).toBe(100);
 		const since = (await cursor())?.repos["octo/hub"]?.since;
 		expect(since).toBe(
-			new Date(Date.parse(all[99]?.updated_at as string) - 1000).toISOString(),
+			new Date(
+				Date.parse(all[99]?.updated_at as string) - OVERLAP_MS,
+			).toISOString(),
 		);
 		expect((await cursor())?.repos["octo/hub"]?.etag).toBeUndefined();
 
