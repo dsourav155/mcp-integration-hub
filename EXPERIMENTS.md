@@ -35,3 +35,38 @@ differ. The gap between prediction and result is where the learning is.
 - **Result:** `created → active → retry`; attempts at t = 0.5 s, 12.0 s, 38.6 s, with the next one scheduled about 42 s later. Gaps: ~11 s, ~26 s, ~42 s.
 - **Why they differ:** pg-boss uses its own jitter: each delay falls between 50 % and 100 % of `retryDelay × 2^n`, so 10–20 s, 20–40 s, 40–80 s. Every observed gap is inside those ranges, but the spread is wider than ±20 % and skews short.
 - **Decision:** keep pg-boss's built-in retry jitter for job retries (wider spread is fine for avoiding thundering herds); use our own `backoffMs` (±20 %) for rate-limit waits and HTTP retries.
+
+### 2026-12-05 · First live GitHub sync
+
+- **Question:** does the GitHub sync work against the real API, how many requests does it spend, and do repeated syncs of unchanged repositories really cost nothing?
+- **Setup:** local compose, Node CLI `sync <source-id>` run in-process. One source with a fine-grained read-only token (Issues, Pull requests, Metadata) on 3 of my own repositories. Rate-limit `core.used` read from `/rate_limit` (free) before and after each sync. Part 1: three repositories with no issues or pull requests. Part 2: two test issues opened in one of them, then one renamed.
+- **Prediction:**
+  - Part 1: no prediction written down (I didn't know the repositories were empty).
+  - Part 2 (written before running):
+    - Sync A: 2 created, 1 request (one 200, two 304s).
+    - Rename, then sync B: 1 updated, 1 request.
+    - Sync C: 0 changes, 1 request (new `since`, overlap item comes back).
+    - Sync D: 0 changes, 0 requests.
+- **Result:**
+
+  | Run            | Result                                          | Requests                   | Time     |
+  | -------------- | ----------------------------------------------- | -------------------------- | -------- |
+  | Part 1, first  | 0 items                                         | 3 (`200 []`, one per repo) | 1,666 ms |
+  | Part 1, second | 0 items                                         | 0 (all 304)                | 1,829 ms |
+  | Part 1, third  | 0 items                                         | 0 (all 304)                | 1,835 ms |
+  | A              | **1 created**                                   | 1                          | 1,896 ms |
+  | B              | **1 created** (the renamed #2, first seen here) | 1                          | 1,474 ms |
+  | C              | 0                                               | 1                          | 1,510 ms |
+  | D              | 0                                               | 0                          | 1,435 ms |
+  - Source stayed `healthy`; 2 items, 2 change rows.
+  - All three empty repositories returned the same ETag, the hash of `[]`.
+- **Why they differ:**
+  - Sync A ran about 7 s after issue #2 was created and the list endpoint did not return it yet. GitHub's issue list is eventually consistent.
+  - #2 was picked up on the next run because its `updated_at` (11:17:29) was later than the stored `since` (11:17:27). Since we had never seen it, the rename counted as a create, not an update.
+  - The request counts matched exactly: 304s are free, and only repositories that changed cost a request.
+  - Time is ~1.5 s even with nothing to do: process start, connecting, then three sequential HTTPS round trips.
+- **Decision:**
+  - Conditional requests do their job: an idle source costs 0 requests per sync, so the 15-minute schedule is effectively free.
+  - The 1 s `since` overlap assumes the list is consistent when read, and it isn't. An issue updated just before a sync but not yet visible, while a newer issue is, would fall behind the cursor and be missed until it changes again.
+  - Widen the overlap to cover the lag. Re-fetched items cost nothing, because the idempotent upsert writes no changes for them.
+  - Requests per repository could run in parallel if sync time ever matters.
