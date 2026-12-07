@@ -19,5 +19,10 @@ export function createPool(
 	// process exits; with one, the pool discards it and opens a new one on the
 	// next query, so the service rides out the outage.
 	pool.on("error", onError);
+	// A connection that is checked out (held between the statements of a
+	// transaction) reports its death on itself, where the pool's listener
+	// doesn't reach, and would crash the process the same way. Its next
+	// query fails as usual, and the pool drops it when it is released.
+	pool.on("connect", (client) => client.on("error", onError));
 	return pool;
 }

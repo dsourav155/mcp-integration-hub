@@ -45,4 +45,27 @@ describe("p8 the database pool survives a dropped connection", () => {
 			await pool.end();
 		}
 	});
+
+	it("a checked-out connection killed between queries is logged, not fatal, and not reused", async () => {
+		const errors: string[] = [];
+		const pool = createPool(db.url, (err) => errors.push(err.name));
+		try {
+			// Held between two statements, as inside a transaction.
+			const client = await pool.connect();
+			const pid = (await client.query("SELECT pg_backend_pid() AS pid")).rows[0]
+				.pid;
+
+			// What a database restart sends every session: FATAL 57P01. The
+			// client is checked out, so the pool's listener doesn't cover it.
+			await db.pool.query("SELECT pg_terminate_backend($1)", [pid]);
+			await new Promise((r) => setTimeout(r, 300));
+			expect(errors.length).toBeGreaterThanOrEqual(1);
+
+			await expect(client.query("SELECT 1")).rejects.toThrow();
+			client.release();
+			expect((await pool.query("SELECT 3 AS three")).rows[0].three).toBe(3);
+		} finally {
+			await pool.end();
+		}
+	});
 });
