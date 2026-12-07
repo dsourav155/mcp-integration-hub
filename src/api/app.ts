@@ -8,7 +8,6 @@ import type { Cipher } from "../core/crypto.js";
 import { failure, ok } from "../core/envelope.js";
 import { ApiError, ERROR_STATUS, type ErrorCode } from "../core/errors.js";
 import { newId } from "../core/ids.js";
-import { consumeConnectToken } from "../db/connect-tokens.js";
 import { createHttpClient, type HttpRequest } from "../http/client.js";
 import type { Logger } from "../log.js";
 import {
@@ -16,6 +15,7 @@ import {
 	completeGoogleConsent,
 	startGoogleConsent,
 } from "../oauth/google.js";
+import { publicRoute, registerAuth, requireScope } from "./auth.js";
 
 export interface AppDeps {
 	pool: pg.Pool;
@@ -90,6 +90,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 	app.addHook("onRequest", async (req, reply) => {
 		reply.header("x-request-id", req.id);
 	});
+	registerAuth(app, { pool: deps.pool, logger: deps.logger });
 	app.addHook("onResponse", async (req, reply) => {
 		deps.logger?.info(
 			{
@@ -149,33 +150,26 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 		deps.logger?.warn({ request_id: req.id, target }, "authentication failed");
 	};
 
-	app.get<{ Querystring: { token?: string } }>(
-		"/oauth/google/start",
-		async (req, reply) => {
-			if (!deps.googleClientId) {
-				return reply.fail("UNAVAILABLE", "Google is not configured");
-			}
-			const token = typeof req.query.token === "string" ? req.query.token : "";
-			const workspaceId = await consumeConnectToken(deps.pool, token);
-			if (!workspaceId) {
-				await authFailed(req, "oauth.google.start");
-				return reply.fail(
-					"UNAUTHENTICATED",
-					"the connect link is invalid, expired or already used",
-				);
-			}
-			const location = await startGoogleConsent(
-				deps.pool,
-				deps.cipher,
-				workspaceId,
-				{ clientId: deps.googleClientId, publicUrl: deps.publicUrl },
-			);
-			return reply.redirect(location, 302);
-		},
-	);
+	// Starts a Google Calendar connection for the key's workspace and returns
+	// the consent URL to open in a browser.
+	app.post("/v1/connect/google", requireScope("admin"), async (req, reply) => {
+		if (!deps.googleClientId) {
+			return reply.fail("UNAVAILABLE", "Google is not configured");
+		}
+		const workspaceId = req.auth?.workspaceId as string;
+		const consentUrl = await startGoogleConsent(
+			deps.pool,
+			deps.cipher,
+			workspaceId,
+			{ clientId: deps.googleClientId, publicUrl: deps.publicUrl },
+		);
+		return reply.envelope({ consent_url: consentUrl });
+	});
 
+	// Public: Google redirects the browser here; the single-use state is the guard.
 	app.get<{ Querystring: Record<string, unknown> }>(
 		"/oauth/google/callback",
+		publicRoute,
 		async (req, reply) => {
 			const clientSecret = deps.googleClientSecret?.();
 			if (!deps.googleClientId || !clientSecret) {

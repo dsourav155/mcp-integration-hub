@@ -4,11 +4,11 @@ import { HttpResponse, http } from "msw";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/api/app.js";
 import { createCipher } from "../../src/core/crypto.js";
-import { issueConnectToken } from "../../src/db/connect-tokens.js";
 import { loadCredential } from "../../src/db/credentials.js";
 import { migrate } from "../../src/db/migrate.js";
 import { createHttpClient } from "../../src/http/client.js";
 import { createLogger } from "../../src/log.js";
+import { startGoogleConsent } from "../../src/oauth/google.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
 import { useMockServer } from "../helpers/msw.js";
 
@@ -70,14 +70,13 @@ describe("p3 Google OAuth callback", () => {
 		return calls;
 	}
 
-	// Runs the start route and returns the state and challenge it sent to Google.
+	// Starts a consent attempt and returns the state and challenge sent to Google.
 	async function begin(ws = "ws_a") {
-		const token = await issueConnectToken(db.pool, ws);
-		const res = await app().inject({
-			method: "GET",
-			url: `/oauth/google/start?token=${token}`,
+		const url = await startGoogleConsent(db.pool, cipher, ws, {
+			clientId: CLIENT_ID,
+			publicUrl: PUBLIC_URL,
 		});
-		const p = new URL(res.headers.location as string).searchParams;
+		const p = new URL(url).searchParams;
 		return {
 			state: p.get("state") ?? "",
 			challenge: p.get("code_challenge") ?? "",

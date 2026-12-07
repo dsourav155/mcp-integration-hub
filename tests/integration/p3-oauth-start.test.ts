@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/api/app.js";
+import { createKey } from "../../src/api/keys.js";
 import { main } from "../../src/cli.js";
 import { createCipher } from "../../src/core/crypto.js";
-import { issueConnectToken } from "../../src/db/connect-tokens.js";
 import { migrate } from "../../src/db/migrate.js";
 import { createLogger } from "../../src/log.js";
 import { loadCodeVerifier } from "../../src/oauth/google.js";
@@ -20,8 +20,11 @@ const TEN_MINUTES = 10 * 60_000;
 
 const base64url = (b: Buffer) => b.toString("base64url");
 
+// Starting a Google connection: an admin API key asks the API for a consent
+// URL, or the owner's CLI prints one directly.
 describe("p3 Google OAuth start", () => {
 	let db: TestDb;
+	let adminKey: string;
 	const logLines: string[] = [];
 	const logger = createLogger(
 		{ level: "debug" },
@@ -44,12 +47,17 @@ describe("p3 Google OAuth start", () => {
 			googleClientId,
 			logger,
 		});
-	const start = (token: string, headers: Record<string, string> = {}) =>
-		app().inject({
-			method: "GET",
-			url: `/oauth/google/start?token=${encodeURIComponent(token)}`,
-			headers,
+	const start = async (headers: Record<string, string> = {}, a = app()) =>
+		a.inject({
+			method: "POST",
+			url: "/v1/connect/google",
+			headers: { authorization: `Bearer ${adminKey}`, ...headers },
 		});
+	const consentUrl = async (headers: Record<string, string> = {}) => {
+		const res = await start(headers);
+		expect(res.statusCode).toBe(200);
+		return new URL(res.json().data.consent_url as string);
+	};
 
 	async function count(sql: string): Promise<number> {
 		const { rows } = await db.pool.query(sql);
@@ -71,18 +79,19 @@ describe("p3 Google OAuth start", () => {
 		await db.pool.query(
 			"INSERT INTO workspaces (id, name) VALUES ('ws_a', 'A')",
 		);
+		adminKey = (await createKey(db.pool, "ws_a", ["admin"])).key;
 	});
 
 	describe("cli connect google", () => {
-		const env = () => ({
+		const env = (clientId: string | undefined = CLIENT_ID) => ({
 			DATABASE_URL: db.url,
 			HUB_ENCRYPTION_KEYS: `k1:${KEY.toString("base64")}`,
 			HUB_PUBLIC_URL: PUBLIC_URL,
+			...(clientId ? { GOOGLE_CLIENT_ID: clientId } : {}),
 		});
 
-		it("prints a one-time start link and stores only the token's hash", async () => {
+		it("prints the Google consent URL directly and stores its state", async () => {
 			const out: string[] = [];
-			const before = Date.now();
 			expect(
 				await main(["connect", "google", "--workspace", "ws_a"], env(), (l) =>
 					out.push(l),
@@ -90,30 +99,14 @@ describe("p3 Google OAuth start", () => {
 			).toBe(0);
 			const link = out.join("\n").match(/https:\/\/\S+/)?.[0] ?? "";
 			const url = new URL(link);
-			expect(url.origin + url.pathname).toBe(
-				`${PUBLIC_URL}/oauth/google/start`,
-			);
-			const token = url.searchParams.get("token") ?? "";
-			expect(token).toMatch(/^hubct_[A-Za-z0-9_-]{43}$/);
-
+			expect(url.origin + url.pathname).toBe(AUTH_URL);
+			const state = url.searchParams.get("state") ?? "";
 			const { rows } = await db.pool.query(
-				"SELECT workspace_id, token_hash, expires_at, used_at FROM connect_tokens",
+				"SELECT workspace_id FROM oauth_states WHERE state = $1",
+				[state],
 			);
-			expect(rows).toHaveLength(1);
-			expect(rows[0].workspace_id).toBe("ws_a");
-			expect(rows[0].token_hash).toEqual(
-				createHash("sha256").update(token).digest(),
-			);
-			expect(rows[0].used_at).toBeNull();
-			const ttl = rows[0].expires_at.getTime() - before;
-			expect(ttl).toBeGreaterThan(TEN_MINUTES - 5_000);
-			expect(ttl).toBeLessThanOrEqual(TEN_MINUTES + 5_000);
-
-			expect(
-				await count(
-					"SELECT count(*)::int AS n FROM audit_log WHERE action = 'connect_token.issued' AND workspace_id = 'ws_a'",
-				),
-			).toBe(1);
+			expect(rows).toEqual([{ workspace_id: "ws_a" }]);
+			expect(out.join("\n")).toMatch(/10 minutes/);
 		});
 
 		it("reports an unknown workspace", async () => {
@@ -125,14 +118,24 @@ describe("p3 Google OAuth start", () => {
 			).toBe(1);
 			expect(out).toEqual(["workspace ws_x not found"]);
 		});
+
+		it("explains when Google isn't configured", async () => {
+			const out: string[] = [];
+			expect(
+				await main(["connect", "google", "--workspace", "ws_a"], env(""), (l) =>
+					out.push(l),
+				),
+			).toBe(1);
+			expect(out.join("\n")).toMatch(/GOOGLE_CLIENT_ID/);
+			expect(await count("SELECT count(*)::int AS n FROM oauth_states")).toBe(
+				0,
+			);
+		});
 	});
 
-	describe("GET /oauth/google/start", () => {
-		it("redirects to Google with PKCE S256, read-only scope and offline access", async () => {
-			const token = await issueConnectToken(db.pool, "ws_a");
-			const res = await start(token);
-			expect(res.statusCode).toBe(302);
-			const to = new URL(res.headers.location as string);
+	describe("POST /v1/connect/google", () => {
+		it("returns a Google URL with PKCE S256, read-only scope and offline access", async () => {
+			const to = await consentUrl();
 			expect(to.origin + to.pathname).toBe(AUTH_URL);
 			const p = Object.fromEntries(to.searchParams);
 			expect(p).toMatchObject({
@@ -161,8 +164,7 @@ describe("p3 Google OAuth start", () => {
 
 		it("uses a 32-byte random state, stored with an encrypted verifier that matches the challenge", async () => {
 			const before = Date.now();
-			const res = await start(await issueConnectToken(db.pool, "ws_a"));
-			const p = new URL(res.headers.location as string).searchParams;
+			const p = (await consentUrl()).searchParams;
 			const state = p.get("state") ?? "";
 			expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
 			expect(Buffer.from(state, "base64url")).toHaveLength(32);
@@ -172,6 +174,7 @@ describe("p3 Google OAuth start", () => {
 				[state],
 			);
 			expect(rows).toHaveLength(1);
+			// The key's workspace, never one named in the request.
 			expect(rows[0].workspace_id).toBe("ws_a");
 			expect(rows[0].used_at).toBeNull();
 			const ttl = rows[0].expires_at.getTime() - before;
@@ -194,87 +197,34 @@ describe("p3 Google OAuth start", () => {
 		});
 
 		it("never reuses a state or verifier", async () => {
-			const a = new URL(
-				(await start(await issueConnectToken(db.pool, "ws_a"))).headers
-					.location as string,
-			).searchParams;
-			const b = new URL(
-				(await start(await issueConnectToken(db.pool, "ws_a"))).headers
-					.location as string,
-			).searchParams;
+			const a = (await consentUrl()).searchParams;
+			const b = (await consentUrl()).searchParams;
 			expect(a.get("state")).not.toBe(b.get("state"));
 			expect(a.get("code_challenge")).not.toBe(b.get("code_challenge"));
 		});
 
 		it("takes the redirect URI from config, never from the request", async () => {
-			const res = await start(await issueConnectToken(db.pool, "ws_a"), {
-				host: "evil.example.com",
-				"x-forwarded-host": "evil.example.com",
-			});
-			const p = new URL(res.headers.location as string).searchParams;
+			const p = (
+				await consentUrl({
+					host: "evil.example.com",
+					"x-forwarded-host": "evil.example.com",
+				})
+			).searchParams;
 			expect(p.get("redirect_uri")).toBe(`${PUBLIC_URL}/oauth/google/callback`);
 		});
 
-		it("accepts a connect token only once", async () => {
-			const token = await issueConnectToken(db.pool, "ws_a");
-			expect((await start(token)).statusCode).toBe(302);
-			const again = await start(token);
-			expect(again.statusCode).toBe(401);
-			expect(await count("SELECT count(*)::int AS n FROM oauth_states")).toBe(
-				1,
-			);
+		it("keeps the API key out of logs", async () => {
+			await start();
+			expect(logLines.join("")).not.toContain(adminKey.slice(13));
 		});
 
-		it("refuses an expired connect token", async () => {
-			const token = await issueConnectToken(db.pool, "ws_a");
-			await db.pool.query(
-				"UPDATE connect_tokens SET expires_at = now() - interval '1 second'",
-			);
-			const res = await start(token);
-			expect(res.statusCode).toBe(401);
-			expect(res.json()).toMatchObject({
-				ok: false,
-				data: null,
-				error: { code: "UNAUTHENTICATED" },
-			});
+		it("answers 503 when Google isn't configured, storing nothing", async () => {
+			const res = await start({}, app({}));
+			expect(res.statusCode).toBe(503);
+			expect(res.json().error.code).toBe("UNAVAILABLE");
 			expect(await count("SELECT count(*)::int AS n FROM oauth_states")).toBe(
 				0,
 			);
-		});
-
-		it("refuses a missing or unknown token, audits it and never echoes it", async () => {
-			const unknown = `hubct_${base64url(randomBytes(32))}`;
-			const res = await start(unknown);
-			expect(res.statusCode).toBe(401);
-			expect(res.body).not.toContain(unknown);
-			const missing = await app().inject({
-				method: "GET",
-				url: "/oauth/google/start",
-			});
-			expect(missing.statusCode).toBe(401);
-			expect(
-				await count(
-					"SELECT count(*)::int AS n FROM audit_log WHERE action = 'auth.failed' AND result = 'denied'",
-				),
-			).toBe(2);
-		});
-
-		it("keeps the connect token out of logs", async () => {
-			const token = await issueConnectToken(db.pool, "ws_a");
-			await start(token);
-			await start(token);
-			expect(logLines.join("")).not.toContain(token);
-		});
-
-		it("answers 503 without using the token when Google isn't configured", async () => {
-			const token = await issueConnectToken(db.pool, "ws_a");
-			const res = await app({}).inject({
-				method: "GET",
-				url: `/oauth/google/start?token=${token}`,
-			});
-			expect(res.statusCode).toBe(503);
-			expect(res.json().error.code).toBe("UNAVAILABLE");
-			expect((await start(token)).statusCode).toBe(302);
 		});
 	});
 });

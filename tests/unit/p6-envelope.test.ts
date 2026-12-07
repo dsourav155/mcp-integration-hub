@@ -14,6 +14,8 @@ import {
 import { createLogger } from "../../src/log.js";
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+// Test routes declare their access like real ones; these need no key.
+const PUBLIC = { config: { public: true } };
 
 function setup() {
 	const lines: Record<string, unknown>[] = [];
@@ -41,9 +43,13 @@ function setup() {
 describe("p6 response envelope, errors and request ids", () => {
 	it("maps every error code to its HTTP status, inside the envelope", async () => {
 		const { app } = setup();
-		app.get<{ Params: { code: ErrorCode } }>("/t/:code", async (req) => {
-			throw new ApiError(req.params.code, `failed with ${req.params.code}`);
-		});
+		app.get<{ Params: { code: ErrorCode } }>(
+			"/t/:code",
+			PUBLIC,
+			async (req) => {
+				throw new ApiError(req.params.code, `failed with ${req.params.code}`);
+			},
+		);
 		const expected: Record<ErrorCode, number> = {
 			VALIDATION_ERROR: 422,
 			UNAUTHENTICATED: 401,
@@ -72,7 +78,7 @@ describe("p6 response envelope, errors and request ids", () => {
 
 	it("sends Retry-After with RATE_LIMITED", async () => {
 		const { app } = setup();
-		app.get("/t", async () => {
+		app.get("/t", PUBLIC, async () => {
 			throw new ApiError("RATE_LIMITED", "slow down", {
 				retryAfterSeconds: 17,
 			});
@@ -84,7 +90,9 @@ describe("p6 response envelope, errors and request ids", () => {
 
 	it("wraps successful data in the envelope", async () => {
 		const { app } = setup();
-		app.get("/t", async (_req, reply) => reply.envelope({ hello: "world" }));
+		app.get("/t", PUBLIC, async (_req, reply) =>
+			reply.envelope({ hello: "world" }),
+		);
 		const res = await app.inject({ url: "/t" });
 		expect(res.statusCode).toBe(200);
 		expect(res.headers["content-type"]).toMatch(/^application\/json/);
@@ -98,7 +106,7 @@ describe("p6 response envelope, errors and request ids", () => {
 
 	it("turns an unexpected error into a generic 500: no message, no stack, logged with the request id", async () => {
 		const { app, lines } = setup();
-		app.get("/t", async () => {
+		app.get("/t", PUBLIC, async () => {
 			const err = new Error('relation "api_keys_secret" does not exist');
 			Object.assign(err, {
 				code: "42P01",
@@ -133,7 +141,9 @@ describe("p6 response envelope, errors and request ids", () => {
 
 	it("caps request bodies at 64 KB and refuses malformed JSON", async () => {
 		const { app } = setup();
-		app.post("/t", async (_req, reply) => reply.envelope({ got: true }));
+		app.post("/t", PUBLIC, async (_req, reply) =>
+			reply.envelope({ got: true }),
+		);
 		const big = await app.inject({
 			method: "POST",
 			url: "/t",
@@ -156,7 +166,7 @@ describe("p6 response envelope, errors and request ids", () => {
 	it("reports zod validation failures as VALIDATION_ERROR with details", async () => {
 		const { app } = setup();
 		const Query = z.object({ limit: z.coerce.number().int().max(100) });
-		app.get("/t", async (req, reply) =>
+		app.get("/t", PUBLIC, async (req, reply) =>
 			reply.envelope(parse(Query, req.query)),
 		);
 		const bad = await app.inject({ url: "/t?limit=500" });
@@ -191,7 +201,7 @@ describe("p6 response envelope, errors and request ids", () => {
 
 	it("writes one access log line per request: route pattern, status, time, request id, no query", async () => {
 		const { app, lines } = setup();
-		app.get("/t/:id", async (_req, reply) => reply.envelope({}));
+		app.get("/t/:id", PUBLIC, async (_req, reply) => reply.envelope({}));
 		const res = await app.inject({ url: "/t/42?token=hubct_secret" });
 		const access = lines.filter((l) => l.msg === "request");
 		expect(access).toHaveLength(1);

@@ -16,7 +16,6 @@ import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { newId } from "./core/ids.js";
 import { readSecret } from "./core/prompt.js";
-import { issueConnectToken } from "./db/connect-tokens.js";
 import {
 	loadCredential,
 	rotateCredentials,
@@ -27,7 +26,7 @@ import { purgeSource } from "./db/purge.js";
 import { forWorkspace } from "./db/repo.js";
 import { findSource } from "./db/system.js";
 import { createHttpClient, RateLimited } from "./http/client.js";
-import { revokeGoogleAccess } from "./oauth/google.js";
+import { revokeGoogleAccess, startGoogleConsent } from "./oauth/google.js";
 import {
 	createBoss,
 	ensureQueues,
@@ -55,7 +54,7 @@ commands:
   key list <workspace> list a workspace's keys by prefix
   key revoke <prefix>  revoke a key; its next request is refused
   connect google --workspace <id>
-                       print a one-time link (10 minutes) that starts Google Calendar consent`;
+                       print the Google consent link (valid 10 minutes) to connect a calendar`;
 
 type Env = Record<string, string | undefined>;
 type Print = (line: string) => void;
@@ -355,35 +354,34 @@ async function connectGoogle(
 	}
 
 	const config = loadConfig(env);
-	const pool = createPool(config.secrets.databaseUrl());
-	const tx = await pool.connect();
-	try {
-		await tx.query("BEGIN");
-		const token = await issueConnectToken(tx, workspace);
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, result) VALUES ($1, 'owner', 'connect_token.issued', 'ok')",
-			[workspace],
+	if (!config.googleClientId) {
+		print(
+			"Google is not configured: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET",
 		);
-		await tx.query("COMMIT");
-		const link = new URL("/oauth/google/start", config.publicUrl);
-		link.searchParams.set("token", token);
-		print(`open this link within 10 minutes (it works once):\n${link.href}`);
+		return 1;
+	}
+	const cipher = createCipher(config.secrets.encryptionKeys());
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		const url = await startGoogleConsent(pool, cipher, workspace, {
+			clientId: config.googleClientId,
+			publicUrl: config.publicUrl,
+		});
+		print(
+			`open this link within 10 minutes to connect Google Calendar:\n${url}`,
+		);
 		return 0;
 	} catch (err) {
-		await tx.query("ROLLBACK");
 		if ((err as { code?: string }).code === "23503") {
 			print(`workspace ${workspace} not found`);
 			return 1;
 		}
 		throw err;
 	} finally {
-		tx.release();
 		await pool.end();
 	}
 }
 
-// One crawl source per workspace: it crawls the shared allow-list, needs no
-// credential, and its pages are deleted with it.
 async function addCrawlSource(
 	args: readonly string[],
 	env: Env,
