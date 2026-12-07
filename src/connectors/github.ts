@@ -155,7 +155,12 @@ export function createGithubConnector(deps: {
 			// Calls left this hour, from the last response; checked before every request.
 			let budget: { remaining: number; reset: Date } | undefined;
 
-			for (const repo of settings.data.repos) {
+			// A webhook names one repository; the schedule syncs them all.
+			const target = ctx.target?.toLowerCase();
+			const repos = target
+				? settings.data.repos.filter((r) => r.toLowerCase() === target)
+				: settings.data.repos;
+			for (const repo of repos) {
 				const previous = cursor.repos[repo] ?? {};
 				let url: URL | null = new URL(`${API}/repos/${repo}/issues`);
 				url.search = new URLSearchParams({

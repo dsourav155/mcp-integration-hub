@@ -6,6 +6,7 @@ import type { Cipher } from "./core/crypto.js";
 import type { SourceKind } from "./db/repo.js";
 import { findSource, listSyncableSources } from "./db/system.js";
 import { RateLimited } from "./http/client.js";
+import { startInboxProcessor } from "./inbox/processor.js";
 import type { Logger } from "./log.js";
 import { enqueue, ensureQueues, work } from "./queue/boss.js";
 import {
@@ -78,6 +79,7 @@ export async function startWorker(options: {
 					workspaceId: source.workspaceId,
 					sourceId: source.id,
 					connector,
+					target: "target" in data ? data.target : undefined,
 				});
 				logger.info(
 					{ sourceId: source.id, ...result, ms: Date.now() - started },
@@ -113,6 +115,15 @@ export async function startWorker(options: {
 		}),
 	});
 
+	const inbox = startInboxProcessor({
+		pool,
+		send: async (request) => {
+			await enqueue(boss, "sync.github", request);
+		},
+		onError: (err) =>
+			logger.error({ error: (err as Error).name }, "inbox processing failed"),
+	});
+
 	const relay = startOutboxRelay({
 		pool,
 		publish: publishToQueue(boss),
@@ -123,6 +134,7 @@ export async function startWorker(options: {
 
 	return {
 		async stop() {
+			await inbox.stop();
 			await relay.stop();
 			for (const w of workers) {
 				await boss.offWork(w.queue, { id: w.id, wait: true });

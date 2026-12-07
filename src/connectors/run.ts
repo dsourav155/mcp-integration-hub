@@ -41,6 +41,7 @@ export async function runSync<Cursor>(options: {
 	sourceId: string;
 	connector: Connector<Cursor>;
 	signal?: AbortSignal;
+	target?: string;
 }): Promise<UpsertResult> {
 	const { pool, cipher, workspaceId, sourceId, connector } = options;
 	const repo = forWorkspace(pool, workspaceId);
@@ -101,6 +102,7 @@ export async function runSync<Cursor>(options: {
 				creds,
 				saveCreds,
 				signal: options.signal ?? new AbortController().signal,
+				target: options.target,
 				repo,
 			},
 			emit,

@@ -38,3 +38,24 @@ export async function findSource(
 	);
 	return rows[0] ?? null;
 }
+
+// GitHub sources (any workspace) that watch a repository, for webhook
+// routing. Repository names compare case-insensitively, as on GitHub.
+// Sources waiting for a reconnect are left out.
+export async function findGithubSourcesWatching(
+	db: Queryable,
+	repo: string,
+): Promise<string[]> {
+	const { rows } = await db.query<{ id: string }>(
+		`SELECT id FROM sources
+		 WHERE kind = 'github' AND status <> 'needs_reconnect'
+		   AND EXISTS (
+		     SELECT 1 FROM jsonb_array_elements_text(
+		       CASE WHEN jsonb_typeof(settings->'repos') = 'array' THEN settings->'repos' ELSE '[]'::jsonb END
+		     ) AS r(name)
+		     WHERE lower(r.name) = lower($1))
+		 ORDER BY id`,
+		[repo],
+	);
+	return rows.map((r) => r.id);
+}

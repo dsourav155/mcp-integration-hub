@@ -10,6 +10,8 @@ export interface SyncContext<Cursor> {
 	/** Replaces the stored credential, e.g. after an OAuth token refresh. */
 	saveCreds: (plaintext: string) => Promise<void>;
 	signal: AbortSignal;
+	/** Sync only this part of the source (a webhook's repository), if set. */
+	target?: string;
 	/** Queries scoped to the source's workspace (e.g. crawl page state). */
 	repo: WorkspaceRepo;
 }
