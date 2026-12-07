@@ -147,3 +147,33 @@ differ. The gap between prediction and result is where the learning is.
   - Feeds without validators still cost a full download every run. That is acceptable at this size; if one grows, drop it or crawl it less often.
   - nodejs.org stores 1,079 posts and its guids end in a timestamp query (`?1796212800000`). If those change when the site rebuilds, the posts will come back as new items. Watch the item count on later runs.
   - **999 ms gap:** Node timers can fire about 1 ms early, and the pacer slept once without checking the clock again. Harmless, but the rule is "at most 1 request per second", so the pacer will re-check after sleeping (separate fix).
+
+### 2026-12-07 · Chaos suite: kill, restart, provider errors, duplicate webhooks
+
+- **Question:** when things fail mid-sync, is every item still stored exactly once, and does the hub recover on its own?
+- **Setup:**
+  - `make chaos`, local compose only. The real worker runs as its own process from the build. GitHub is a local fake serving invented issues (5,000 over 50 pages, 40 ms per page), and the real Go intake takes the webhooks.
+  - Cases:
+    1. `kill -9` the worker at about 2,000 items stored, then start a new one.
+    2. `docker compose restart postgres` at about 2,000 items, with the worker left running.
+    3. The fake answers 502 twice, then later a 429 with `Retry-After: 2`.
+    4. The same signed delivery is sent to the intake 10 times at once.
+- **Prediction** (written before running, by the agent):
+  - Cases 3 and 4 pass as built.
+  - Case 1 stalls: the killed worker never marks its job failed, so the job stays locked for its 15-minute expiry and nothing syncs that source meanwhile.
+  - Case 2 recovers once the database is back.
+- **Result** (3 runs in a row after the fixes below, about 2 minutes each):
+
+  | Case                 | Items | Distinct | Created | Recovery                                    |
+  | -------------------- | ----- | -------- | ------- | ------------------------------------------- |
+  | 1 kill -9 mid-sync   | 5,000 | 5,000    | 5,000   | 47–51 s after the kill, job retried once    |
+  | 2 database restart   | 5,000 | 5,000    | 5,000   | 57–64 s after the restart, worker stayed up |
+  | 3 provider errors    | 250   | 250      | 250     | 6 requests, 4.0 s, no job retry             |
+  | 4 duplicate webhooks | 30    | 30       | 30      | 10 deliveries → 1 inbox row → 1 sync job    |
+- **Why they differ:**
+  - Case 1 failed as predicted (nothing finished within 4 minutes). Fixed: sync jobs now send a heartbeat every 15 s, and the queue checks for silent jobs every 15 s instead of every 60 s, so a dead worker's job is retried within about a minute.
+  - Case 2 was not predicted to fail, but it did in 3 runs out of 3: stuck at 2,300–2,900 items. I first guessed a hang. The worker's log showed a crash instead. A restart sends every session "terminating connection due to administrator command"; a connection the worker had checked out (between two statements of a page's transaction) had no error listener, so Node exited. With the only worker dead, nobody was left to retry the job. Fixed: every pool connection now gets an error listener, so a dead one is logged and discarded. The earlier fix only covered idle connections.
+  - Case 3 first counted requests only. Breaking the client's retries still gave 6 requests, because the queue retried the whole job instead. The case now also requires the job to finish without a queue retry.
+- **Decision:**
+  - Recovery after a dead worker or a database restart takes about a minute, which is fine at a 15-minute schedule.
+  - `make chaos` runs nightly in CI and on pull requests labelled `chaos`.

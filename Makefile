@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
 export DATABASE_URL
-.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli start go-test go-vet go-lint go-vuln go-run
+.PHONY: help setup check chaos lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli start go-test go-vet go-lint go-vuln go-run
 # Pinned Go tools, run without a global install.
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
@@ -32,6 +32,9 @@ test-p%: ## Tests for one phase, e.g. make test-p0
 
 check: ## Regression gate: lint, typecheck, tests listed in tests/DONE
 	./scripts/check.sh
+
+chaos: ## Kill a worker mid-sync, restart the database, fail the provider, repeat webhooks (local only)
+	./scripts/chaos.sh
 
 db-up: ## Start local Postgres and wait until healthy
 	docker compose up -d --wait postgres
