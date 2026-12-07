@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestHealthz(t *testing.T) {
-	h := newMux()
+	h := newMux(&app{logger: newLogger(io.Discard)})
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -28,14 +29,15 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestOnlyGETAndKnownPaths(t *testing.T) {
-	h := newMux()
+	h := newMux(&app{logger: newLogger(io.Discard)})
 	cases := []struct {
 		method, path string
 		want         int
 	}{
 		{http.MethodPost, "/healthz", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/", http.StatusNotFound},
-		{http.MethodGet, "/webhooks/github", http.StatusNotFound},
+		{http.MethodGet, "/webhooks/github", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/webhooks/other", http.StatusNotFound},
 	}
 	for _, c := range cases {
 		rec := httptest.NewRecorder()

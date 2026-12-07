@@ -13,11 +13,32 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
 	logger := newLogger(os.Stdout)
-	srv := newServer(listenAddr(os.Getenv), newMux())
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		logger.Error("config", "error", err.Error())
+		os.Exit(1)
+	}
+	if cfg.githubSecret == nil {
+		logger.Warn("GITHUB_WEBHOOK_SECRET is not set: GitHub webhooks are refused with 503")
+	}
+
+	startup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	db, err := newPool(startup, cfg.databaseURL)
+	cancel()
+	if err != nil {
+		logger.Error("database", "error", err.Error())
+		os.Exit(1)
+	}
+	defer db.Close()
+
+	a := &app{db: db, githubSecret: cfg.githubSecret, testSecret: cfg.testSecret, logger: logger, now: time.Now}
+	srv := newServer(listenAddr(os.Getenv), newMux(a))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -62,6 +83,25 @@ func listenAddr(getenv func(string) string) string {
 	return "127.0.0.1:8081"
 }
 
+// newPool opens a small pool and checks the database answers. The intake
+// only inserts, so a few connections are plenty.
+func newPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, errors.New("DATABASE_URL is not a valid connection string")
+	}
+	cfg.MaxConns = 4
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 // newServer sets every timeout, so a slow or idle client can't hold a
 // connection open: headers within 2 s, the whole request within 5 s.
 func newServer(addr string, h http.Handler) *http.Server {
@@ -74,14 +114,6 @@ func newServer(addr string, h http.Handler) *http.Server {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-}
-
-func newMux() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	return mux
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
