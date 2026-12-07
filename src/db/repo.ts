@@ -37,6 +37,13 @@ export interface ListItemsOptions {
 	limit?: number;
 }
 
+// What the crawler remembers about a page between fetches.
+export interface CrawlPageState {
+	etag: string | null;
+	lastModified: string | null;
+	contentHash: Buffer | null;
+}
+
 const SOURCE_COLUMNS = `id, kind, status, settings, last_error AS "lastError", created_at AS "createdAt"`;
 
 const ITEM_COLUMNS = `id, source_id AS "sourceId", kind, natural_key AS "naturalKey", title, body, url, author,
@@ -89,6 +96,42 @@ export function forWorkspace(db: Queryable, workspaceId: string) {
 				 SELECT id, $3 FROM sources WHERE workspace_id = $1 AND id = $2
 				 ON CONFLICT (source_id) DO UPDATE SET cursor = excluded.cursor, updated_at = now()`,
 				[workspaceId, sourceId, JSON.stringify(cursor)],
+			);
+			if (rowCount !== 1) throw new Error("source not found");
+		},
+
+		async getCrawlPage(
+			sourceId: string,
+			url: string,
+		): Promise<CrawlPageState | null> {
+			const { rows } = await db.query<CrawlPageState>(
+				`SELECT p.etag, p.last_modified AS "lastModified", p.content_hash AS "contentHash"
+				 FROM crawl_pages p JOIN sources s ON s.id = p.source_id
+				 WHERE s.workspace_id = $1 AND p.source_id = $2 AND p.url = $3`,
+				[workspaceId, sourceId, url],
+			);
+			return rows[0] ?? null;
+		},
+
+		async saveCrawlPage(
+			sourceId: string,
+			url: string,
+			state: CrawlPageState,
+		): Promise<void> {
+			const { rowCount } = await db.query(
+				`INSERT INTO crawl_pages (source_id, url, etag, last_modified, content_hash, last_fetched_at)
+				 SELECT id, $3, $4, $5, $6, now() FROM sources WHERE workspace_id = $1 AND id = $2
+				 ON CONFLICT (source_id, url) DO UPDATE SET etag = excluded.etag,
+				   last_modified = excluded.last_modified, content_hash = excluded.content_hash,
+				   last_fetched_at = excluded.last_fetched_at`,
+				[
+					workspaceId,
+					sourceId,
+					url,
+					state.etag,
+					state.lastModified,
+					state.contentHash,
+				],
 			);
 			if (rowCount !== 1) throw new Error("source not found");
 		},
