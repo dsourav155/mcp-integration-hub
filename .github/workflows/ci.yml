@@ -86,3 +86,61 @@ jobs:
 
       - name: Secret scan (full history)
         run: gitleaks git . --redact --no-banner --verbose
+
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        # Throwaway credentials for a disposable CI database; no secrets are used in CI.
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: hub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hub -d hub"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      # The Go tests build throwaway databases from ../migrations.
+      TEST_DATABASE_URL: postgres://hub:hub@127.0.0.1:5432/hub
+
+    defaults:
+      run:
+        working-directory: ingress
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (toolchain from ingress/go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ingress/go.mod
+          cache-dependency-path: ingress/go.sum
+
+      - name: Verify module checksums
+        run: go mod verify
+
+      - name: Format (gofmt)
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Lint (staticcheck, pinned)
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+      - name: Tests with the race detector
+        run: go test -race ./...
+
+      - name: Known vulnerabilities (govulncheck, pinned)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

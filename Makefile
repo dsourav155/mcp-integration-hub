@@ -1,9 +1,10 @@
 .DEFAULT_GOAL := help
 DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
 export DATABASE_URL
-.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli start go-test go-vet go-lint go-run
-# Pinned linter version, run without a global install.
+.PHONY: help setup check lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down build cli start go-test go-vet go-lint go-vuln go-run
+# Pinned Go tools, run without a global install.
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 help: ## List targets
 	@grep -E '^[a-zA-Z0-9_%-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -56,18 +57,22 @@ migrate-down: ## Roll back the last migration (local database only)
 	  *) echo 'migrate-down only runs against a local database'; exit 1 ;; esac
 	pnpm node-pg-migrate down -m migrations
 
-audit: ## Dependency advisories (high+) and a secret scan of the full git history
+audit: ## Dependency advisories (npm high+, Go) and a secret scan of the full git history
 	pnpm audit --prod --audit-level high
+	cd ingress && go run $(GOVULNCHECK) ./...
 	gitleaks git . --redact --no-banner
 
-go-test: ## Go intake tests
-	cd ingress && go test ./...
+go-test: ## Go intake tests (with the race detector, as in CI)
+	cd ingress && go test -race ./...
 
 go-vet: ## Go intake vet
 	cd ingress && go vet ./...
 
 go-lint: ## Go intake lint (staticcheck)
 	cd ingress && go run $(STATICCHECK) ./...
+
+go-vuln: ## Known vulnerabilities in the Go intake and its dependencies
+	cd ingress && go run $(GOVULNCHECK) ./...
 
 go-run: ## Run the Go intake locally on 127.0.0.1:8081 (Ctrl-C stops it)
 	cd ingress && go run .
