@@ -32,3 +32,4 @@ tests/integration/p3-gcal.test.ts
 tests/integration/p3-purge.test.ts
 tests/unit/p4-ssrf.test.ts
 tests/unit/p4-robots.test.ts
+tests/unit/p4-politeness.test.ts
