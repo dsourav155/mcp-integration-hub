@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { buildApp } from "./api/app.js";
 import { loadConfig } from "./config.js";
+import { loadAllowList } from "./connectors/crawl/allowlist.js";
 import { createConnectors } from "./connectors/index.js";
 import { createCipher } from "./core/crypto.js";
 import { migrate } from "./db/migrate.js";
@@ -40,6 +41,7 @@ export async function start(
 					clientId: config.googleClientId,
 					clientSecret: config.secrets.googleClientSecret(),
 				},
+				crawlAllowList: loadAllowList(),
 			}),
 			logger,
 		});

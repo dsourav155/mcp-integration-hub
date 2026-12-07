@@ -108,6 +108,17 @@ describe("p4 robots.txt", () => {
 		expect(robotsFetches()).toHaveLength(4);
 	});
 
+	it("shares one robots.txt request between concurrent checks", async () => {
+		const { fetch, requested } = site({ status: 200, body: ROBOTS });
+		const robots = createRobots({ fetch });
+		await Promise.all([
+			robots.check("https://feeds.example.com/a"),
+			robots.check("https://feeds.example.com/b"),
+			robots.check("https://feeds.example.com/c"),
+		]);
+		expect(requested).toEqual(["https://feeds.example.com/robots.txt"]);
+	});
+
 	it("treats a missing robots.txt (404) as allow-all, with the minimum delay", async () => {
 		const { fetch } = site({ status: 404 });
 		const robots = createRobots({ fetch });

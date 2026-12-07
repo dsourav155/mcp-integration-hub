@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
+import { loadAllowList } from "./connectors/crawl/allowlist.js";
 import { GITHUB_LOGIN, GITHUB_REPO } from "./connectors/github.js";
 import { createConnectors } from "./connectors/index.js";
 import { runSync, safeErrorMessage } from "./connectors/run.js";
@@ -35,6 +36,8 @@ commands:
   sync <source-id>     run one sync now and print what changed
   source add github --workspace <id> --repos <owner/name,...> [--account <login>]
                        connect GitHub repositories; the token is read from a hidden prompt
+  source add crawl --workspace <id>
+                       crawl the public feeds and pages listed in config/crawl-allowlist.json
   source delete <id> --workspace <id> --yes
                        delete a source and all its data, and revoke Google access
   connect google --workspace <id>
@@ -58,6 +61,8 @@ export async function main(
 		return syncNow(sub, env, print);
 	if (command === "source" && sub === "add" && arg === "github")
 		return addGithubSource(argv.slice(3), env, print, deps);
+	if (command === "source" && sub === "add" && arg === "crawl")
+		return addCrawlSource(argv.slice(3), env, print);
 	if (command === "source" && sub === "delete" && arg)
 		return deleteSource(arg, argv.slice(3), env, print);
 	if (command === "connect" && sub === "google")
@@ -127,6 +132,7 @@ async function syncNow(
 					clientId: config.googleClientId,
 					clientSecret: config.secrets.googleClientSecret(),
 				},
+				crawlAllowList: loadAllowList(),
 			})[source.kind];
 		if (!source || !connector) {
 			print(`source ${sourceId} not found`);
@@ -345,6 +351,56 @@ async function connectGoogle(
 		await tx.query("ROLLBACK");
 		if ((err as { code?: string }).code === "23503") {
 			print(`workspace ${workspace} not found`);
+			return 1;
+		}
+		throw err;
+	} finally {
+		tx.release();
+		await pool.end();
+	}
+}
+
+// One crawl source per workspace: it crawls the shared allow-list, needs no
+// credential, and its pages are deleted with it.
+async function addCrawlSource(
+	args: readonly string[],
+	env: Env,
+	print: Print,
+): Promise<number> {
+	let workspace: string;
+	try {
+		const { values } = parseArgs({
+			args: [...args],
+			options: { workspace: { type: "string" } },
+			strict: true,
+		});
+		workspace = z.string().min(1).parse(values.workspace);
+	} catch {
+		print(USAGE);
+		return 2;
+	}
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	const tx = await pool.connect();
+	try {
+		await tx.query("BEGIN");
+		const id = await forWorkspace(tx, workspace).createSource("crawl", {});
+		await tx.query(
+			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.connected', $2, 'ok')",
+			[workspace, id],
+		);
+		await tx.query("COMMIT");
+		print(`added source ${id} (crawl)`);
+		return 0;
+	} catch (err) {
+		await tx.query("ROLLBACK");
+		const code = (err as { code?: string }).code;
+		if (code === "23503") {
+			print(`workspace ${workspace} not found`);
+			return 1;
+		}
+		if (code === "23505") {
+			print(`a crawl source already exists in workspace ${workspace}`);
 			return 1;
 		}
 		throw err;

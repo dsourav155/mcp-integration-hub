@@ -35,3 +35,5 @@ tests/unit/p4-robots.test.ts
 tests/unit/p4-politeness.test.ts
 tests/integration/p4-conditional-fetch.test.ts
 tests/unit/p4-extract.test.ts
+tests/unit/p4-circuit-breaker.test.ts
+tests/integration/p4-crawl-connector.test.ts

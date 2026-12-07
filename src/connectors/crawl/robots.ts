@@ -57,10 +57,18 @@ export function createRobots(deps: { fetch: Fetch; now?: () => number }) {
 		};
 	}
 
+	// Concurrent checks for one origin share a single robots.txt request.
+	const inFlight = new Map<string, Promise<Rules>>();
+
 	async function rulesFor(origin: string): Promise<Rules> {
 		const hit = cache.get(origin);
 		if (hit && now() <= hit.until) return hit.rules;
-		const rules = await load(origin);
+		let pending = inFlight.get(origin);
+		if (!pending) {
+			pending = load(origin).finally(() => inFlight.delete(origin));
+			inFlight.set(origin, pending);
+		}
+		const rules = await pending;
 		if (rules.cacheable) cache.set(origin, { rules, until: now() + CACHE_MS });
 		else cache.delete(origin);
 		return rules;

@@ -101,6 +101,7 @@ export async function runSync<Cursor>(options: {
 				creds,
 				saveCreds,
 				signal: options.signal ?? new AbortController().signal,
+				repo,
 			},
 			emit,
 		);

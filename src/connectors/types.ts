@@ -1,5 +1,5 @@
 import type { ItemInput } from "../db/items.js";
-import type { Source, SourceKind } from "../db/repo.js";
+import type { Source, SourceKind, WorkspaceRepo } from "../db/repo.js";
 
 export interface SyncContext<Cursor> {
 	source: Source;
@@ -10,6 +10,8 @@ export interface SyncContext<Cursor> {
 	/** Replaces the stored credential, e.g. after an OAuth token refresh. */
 	saveCreds: (plaintext: string) => Promise<void>;
 	signal: AbortSignal;
+	/** Queries scoped to the source's workspace (e.g. crawl page state). */
+	repo: WorkspaceRepo;
 }
 
 /** Stores one batch (≤ 500 items) and the cursor that follows it, atomically. */
