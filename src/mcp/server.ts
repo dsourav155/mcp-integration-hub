@@ -1,11 +1,23 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+	McpServer,
+	type ToolCallback,
+} from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+	CallToolRequestSchema,
+	type CallToolResult,
+	McpError,
+	ErrorCode as McpErrorCode,
+} from "@modelcontextprotocol/sdk/types.js";
 import type pg from "pg";
+import { z } from "zod";
 import type { ApiKeyIdentity, Scope } from "../api/keys.js";
-import { sourceView } from "../api/views.js";
-import type { ErrorCode } from "../core/errors.js";
+import { itemView, sourceView } from "../api/views.js";
+import { ApiError, type ErrorCode } from "../core/errors.js";
 import { forWorkspace } from "../db/repo.js";
 import { VERSION } from "../index.js";
+
+/** get_item returns at most this many bytes of an item's body. */
+export const BODY_CAP_BYTES = 8 * 1024;
 
 const json = (value: unknown): CallToolResult => ({
 	content: [{ type: "text", text: JSON.stringify(value) }],
@@ -15,10 +27,39 @@ const json = (value: unknown): CallToolResult => ({
 export const toolError = (
 	code: ErrorCode,
 	message: string,
+	details?: { path: string; message: string }[],
 ): CallToolResult => ({
 	isError: true,
-	content: [{ type: "text", text: JSON.stringify({ code, message }) }],
+	content: [
+		{
+			type: "text",
+			text: JSON.stringify(
+				details ? { code, message, details } : { code, message },
+			),
+		},
+	],
 });
+
+// Cuts text to at most `max` UTF-8 bytes without splitting a character.
+export function capUtf8(
+	text: string,
+	max: number,
+): { text: string; truncated: boolean } {
+	const bytes = Buffer.from(text, "utf8");
+	if (bytes.length <= max) return { text, truncated: false };
+	let end = max;
+	// Step back over continuation bytes (10xxxxxx) to a character start.
+	while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+	return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
+}
+
+type Shape = z.ZodRawShape;
+
+interface Tool {
+	scope: Scope;
+	input: z.ZodObject<Shape>;
+	run: (args: never) => Promise<unknown>;
+}
 
 // An MCP server acting as one API key: its workspace and scopes are fixed
 // when the server is created, and every tool reads through the same
@@ -26,6 +67,7 @@ export const toolError = (
 export function createMcpServer(deps: {
 	pool: pg.Pool;
 	identity: ApiKeyIdentity;
+	onError?: (err: unknown) => void;
 }): McpServer {
 	const { identity } = deps;
 	if (!identity?.workspaceId) {
@@ -36,27 +78,170 @@ export function createMcpServer(deps: {
 		name: "mcp-integration-hub",
 		version: VERSION,
 	});
+	const tools = new Map<string, Tool>();
+	const unused: ToolCallback<Shape> = async () =>
+		toolError("INTERNAL_ERROR", "internal error");
 
-	const withScope =
-		(scope: Scope, run: () => Promise<CallToolResult>) =>
-		async (): Promise<CallToolResult> =>
-			identity.scopes.includes(scope)
-				? run()
-				: toolError("FORBIDDEN", `this key does not have the ${scope} scope`);
+	// The SDK publishes each tool and its JSON Schema; calls go through the
+	// handler below so errors come back as the hub's {code, message}.
+	function tool<S extends Shape>(
+		name: string,
+		config: { title: string; description: string; scope: Scope; input: S },
+		run: (args: z.infer<z.ZodObject<S>>) => Promise<unknown>,
+	): void {
+		server.registerTool(
+			name,
+			{
+				title: config.title,
+				description: config.description,
+				inputSchema: config.input as Shape,
+				annotations: { readOnlyHint: true, openWorldHint: false },
+			},
+			// Never called: the handler below answers every tools/call.
+			unused,
+		);
+		tools.set(name, {
+			scope: config.scope,
+			input: z.object(config.input),
+			run: run as Tool["run"],
+		});
+	}
 
-	server.registerTool(
+	tool(
 		"list_sources",
 		{
 			title: "List sources",
 			description:
 				"List the connected sources (GitHub, Google Calendar, web feeds) with their status and last sync time.",
-			inputSchema: {},
-			annotations: { readOnlyHint: true, openWorldHint: false },
+			scope: "read",
+			input: {},
 		},
-		withScope("read", async () =>
-			json((await repo.listSourceSummaries()).map(sourceView)),
-		),
+		async () => (await repo.listSourceSummaries()).map(sourceView),
 	);
+
+	tool(
+		"search_items",
+		{
+			title: "Search items",
+			description:
+				"Full-text search across synced issues, pull requests, calendar events and feed articles. Supports quoted phrases, OR and -exclusions. Title matches rank first. Returns ids to pass to get_item.",
+			scope: "read",
+			input: {
+				query: z.string().trim().min(1).max(200).describe("What to search for"),
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(20)
+					.default(10)
+					.describe("Maximum results (default 10)"),
+			},
+		},
+		async ({ query, limit }) => {
+			const results = await repo.searchItems(query, limit);
+			return {
+				results: results.map((r) => ({
+					id: r.id,
+					title: r.title,
+					url: r.url,
+					snippet: r.snippet,
+				})),
+			};
+		},
+	);
+
+	tool(
+		"get_item",
+		{
+			title: "Get item",
+			description: `Get one item by id with its text body (cut to ${BODY_CAP_BYTES / 1024} KB; body_truncated says when).`,
+			scope: "read",
+			input: { id: z.string().min(1).max(64).describe("An item id") },
+		},
+		async ({ id }) => {
+			const item = await repo.getItem(id);
+			if (!item) throw new ApiError("NOT_FOUND", "not found");
+			const { body, ...rest } = itemView(item);
+			const capped = body === null ? null : capUtf8(body, BODY_CAP_BYTES);
+			return {
+				...rest,
+				body: capped?.text ?? null,
+				body_truncated: capped?.truncated ?? false,
+			};
+		},
+	);
+
+	tool(
+		"recent_changes",
+		{
+			title: "Recent changes",
+			description:
+				"What changed lately (items created, updated or deleted), newest first, with titles. Pass since to look back to a point in time.",
+			scope: "read",
+			input: {
+				since: z.iso
+					.datetime({ offset: true })
+					.optional()
+					.describe("Only changes at or after this ISO 8601 time"),
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(50)
+					.default(20)
+					.describe("Maximum changes (default 20)"),
+			},
+		},
+		async ({ since, limit }) => {
+			const page = await repo.listChangesPage({
+				since,
+				limit,
+				newestFirst: true,
+			});
+			return {
+				changes: page.changes.map((c) => ({
+					item_id: c.itemId,
+					title: c.title,
+					change: c.change,
+					at: c.at.toISOString(),
+				})),
+				more: page.more,
+			};
+		},
+	);
+
+	// Installed after the tools: registering them declares the capability.
+	server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+		const name = request.params.name;
+		const found = tools.get(name);
+		if (!found) {
+			throw new McpError(McpErrorCode.InvalidParams, `Tool ${name} not found`);
+		}
+		if (!identity.scopes.includes(found.scope)) {
+			return toolError(
+				"FORBIDDEN",
+				`this key does not have the ${found.scope} scope`,
+			);
+		}
+		const parsed = found.input.safeParse(request.params.arguments ?? {});
+		if (!parsed.success) {
+			return toolError(
+				"VALIDATION_ERROR",
+				"invalid input",
+				parsed.error.issues.map((i) => ({
+					path: i.path.join("."),
+					message: i.message,
+				})),
+			);
+		}
+		try {
+			return json(await found.run(parsed.data as never));
+		} catch (err) {
+			if (err instanceof ApiError) return toolError(err.code, err.message);
+			deps.onError?.(err);
+			return toolError("INTERNAL_ERROR", "internal error");
+		}
+	});
 
 	return server;
 }

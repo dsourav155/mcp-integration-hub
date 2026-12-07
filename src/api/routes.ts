@@ -11,7 +11,7 @@ import { removeSource } from "../sources/remove.js";
 import { requireScope } from "./auth.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { envelope, timestamp } from "./schemas.js";
-import { sourceView } from "./views.js";
+import { itemSummaryView, itemView, sourceView } from "./views.js";
 
 export interface RouteDeps {
 	pool: pg.Pool;
@@ -74,7 +74,6 @@ const Change = z.object({
 	at: timestamp,
 });
 
-const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const notFound = () => new ApiError("NOT_FOUND", "not found");
 
 // Every handler works on the key's workspace only: another workspace's id is
@@ -204,16 +203,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 				limit: q.limit,
 			});
 			return reply.envelope({
-				items: page.items.map((i) => ({
-					id: i.id,
-					source_id: i.sourceId,
-					kind: i.kind,
-					title: i.title,
-					url: i.url,
-					author: i.author,
-					occurred_at: iso(i.occurredAt),
-					updated_at: i.updatedAt.toISOString(),
-				})),
+				items: page.items.map(itemSummaryView),
 				next_cursor:
 					page.more && page.last
 						? encodeCursor(deps.cursorSecret, "items", {
@@ -238,17 +228,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 		async (req, reply) => {
 			const item = await repo(req).getItem(req.params.id);
 			if (!item) throw notFound();
-			return reply.envelope({
-				id: item.id,
-				source_id: item.sourceId,
-				kind: item.kind,
-				title: item.title,
-				body: item.body,
-				url: item.url,
-				author: item.author,
-				occurred_at: iso(item.occurredAt),
-				updated_at: item.updatedAt.toISOString(),
-			});
+			return reply.envelope(itemView(item));
 		},
 	);
 

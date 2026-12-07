@@ -46,3 +46,4 @@ tests/integration/p6-limits.test.ts
 tests/integration/p6-audit.test.ts
 tests/integration/p6-openapi.test.ts
 tests/integration/p7-mcp-stdio.test.ts
+tests/integration/p7-mcp-read-tools.test.ts

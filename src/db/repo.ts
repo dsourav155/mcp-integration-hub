@@ -66,6 +66,8 @@ export interface SearchResult {
 
 export interface ChangeEntry {
 	itemId: string;
+	/** The item's current title (kept after a soft delete). */
+	title: string | null;
 	change: "created" | "updated" | "deleted";
 	at: Date;
 }
@@ -246,25 +248,33 @@ export function forWorkspace(db: Queryable, workspaceId: string) {
 		},
 
 		// The change log in the order it was written, from a point in time.
+		// newestFirst reverses the order for "what changed lately" reads; it
+		// can't be combined with a cursor, which only moves forward.
 		async listChangesPage(options: {
 			since?: string;
 			after?: { at: string; id: string };
 			limit: number;
+			newestFirst?: boolean;
 		}): Promise<{
 			changes: ChangeEntry[];
 			last: { at: string; id: string } | null;
 			more: boolean;
 		}> {
+			if (options.newestFirst && options.after) {
+				throw new RangeError("newestFirst can't be used with a cursor");
+			}
+			const order = options.newestFirst ? "c.at DESC, c.id DESC" : "c.at, c.id";
 			const { rows } = await db.query<
 				ChangeEntry & { position: string; cid: string }
 			>(
-				`SELECT c.id::text AS cid, c.item_id AS "itemId", c.change, c.at,
+				`SELECT c.id::text AS cid, c.item_id AS "itemId", i.title, c.change, c.at,
 				        to_char(c.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS position
 				 FROM item_changes c
+				 LEFT JOIN items i ON i.id = c.item_id AND i.workspace_id = c.workspace_id
 				 WHERE c.workspace_id = $1
 				   AND ($2::timestamptz IS NULL OR c.at >= $2::timestamptz)
 				   AND ($3::timestamptz IS NULL OR (c.at, c.id) > ($3::timestamptz, $4::bigint))
-				 ORDER BY c.at, c.id
+				 ORDER BY ${order}
 				 LIMIT $5`,
 				[
 					workspaceId,
