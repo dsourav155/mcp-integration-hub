@@ -41,3 +41,4 @@ tests/integration/p5-inbox-processor.test.ts
 tests/unit/p6-envelope.test.ts
 tests/integration/p6-api-keys.test.ts
 tests/integration/p6-auth.test.ts
+tests/integration/p6-routes.test.ts

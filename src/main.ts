@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { buildApp } from "./api/app.js";
 import { loadConfig } from "./config.js";
@@ -8,7 +9,7 @@ import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { createHttpClient } from "./http/client.js";
 import { createLogger } from "./log.js";
-import { createBoss } from "./queue/boss.js";
+import { createBoss, enqueue } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
 // Starts the roles in HUB_ROLES in one process. The mcp role is accepted
@@ -54,6 +55,20 @@ export async function start(
 			publicUrl: config.publicUrl,
 			googleClientId: config.googleClientId,
 			googleClientSecret: config.secrets.googleClientSecret,
+			// Derived from the active encryption key: no extra secret to manage.
+			cursorSecret: createHmac(
+				"sha256",
+				config.secrets.encryptionKeys()[0]?.key ?? randomBytes(32),
+			)
+				.update("hub pagination cursor v1")
+				.digest(),
+			enqueueSync: (source) =>
+				source.kind === "crawl"
+					? enqueue(boss, "sync.crawl", { sourceId: source.id })
+					: enqueue(boss, `sync.${source.kind}`, {
+							sourceId: source.id,
+							reason: "api",
+						}),
 			request: createHttpClient({ logger }),
 			logger,
 		});

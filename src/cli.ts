@@ -16,23 +16,19 @@ import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { newId } from "./core/ids.js";
 import { readSecret } from "./core/prompt.js";
-import {
-	loadCredential,
-	rotateCredentials,
-	saveCredential,
-} from "./db/credentials.js";
+import { rotateCredentials, saveCredential } from "./db/credentials.js";
 import { createPool } from "./db/pool.js";
-import { purgeSource } from "./db/purge.js";
 import { forWorkspace } from "./db/repo.js";
 import { findSource } from "./db/system.js";
 import { createHttpClient, RateLimited } from "./http/client.js";
-import { revokeGoogleAccess, startGoogleConsent } from "./oauth/google.js";
+import { startGoogleConsent } from "./oauth/google.js";
 import {
 	createBoss,
 	ensureQueues,
 	listDead,
 	replayDead,
 } from "./queue/boss.js";
+import { removeSource } from "./sources/remove.js";
 
 const USAGE = `usage: cli <command>
 
@@ -298,15 +294,11 @@ async function deleteSource(
 	const cipher = createCipher(config.secrets.encryptionKeys());
 	const pool = createPool(config.secrets.databaseUrl());
 	try {
-		// Read before deleting, for the revoke afterwards. A credential that
-		// can't be decrypted doesn't stop the delete.
-		const stored = await loadCredential(
-			pool,
-			cipher,
+		const purged = await removeSource(
+			{ pool, cipher, request: createHttpClient() },
 			workspace,
 			sourceId,
-		).catch(() => null);
-		const purged = await purgeSource(pool, workspace, sourceId);
+		);
 		if (!purged) {
 			print(`source ${sourceId} not found`);
 			return 1;
@@ -315,11 +307,8 @@ async function deleteSource(
 			`deleted source ${sourceId} (${purged.kind}): ${purged.items} items, ${purged.changes} changes`,
 		);
 		if (purged.kind === "gcal") {
-			const revoked =
-				stored !== null &&
-				(await revokeGoogleAccess(createHttpClient(), stored));
 			print(
-				revoked
+				purged.googleRevoked
 					? "Google access revoked"
 					: "could not revoke Google access; remove it at https://myaccount.google.com/permissions",
 			);

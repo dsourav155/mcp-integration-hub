@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import Fastify, {
 	type FastifyInstance,
 	type FastifyReply,
@@ -16,6 +17,7 @@ import {
 	startGoogleConsent,
 } from "../oauth/google.js";
 import { publicRoute, registerAuth, requireScope } from "./auth.js";
+import { type RouteDeps, registerRoutes } from "./routes.js";
 
 export interface AppDeps {
 	pool: pg.Pool;
@@ -25,6 +27,9 @@ export interface AppDeps {
 	googleClientSecret?: () => string | undefined;
 	request?: HttpRequest;
 	logger?: Logger;
+	/** Signs pagination cursors; a random one (valid for this process) if absent. */
+	cursorSecret?: Buffer;
+	enqueueSync?: RouteDeps["enqueueSync"];
 }
 
 declare module "fastify" {
@@ -164,6 +169,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 			{ clientId: deps.googleClientId, publicUrl: deps.publicUrl },
 		);
 		return reply.envelope({ consent_url: consentUrl });
+	});
+
+	registerRoutes(app, {
+		pool: deps.pool,
+		cipher: deps.cipher,
+		request,
+		cursorSecret: deps.cursorSecret ?? randomBytes(32),
+		enqueueSync: deps.enqueueSync,
 	});
 
 	// Public: Google redirects the browser here; the single-use state is the guard.
