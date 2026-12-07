@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
 import Fastify, {
 	type FastifyInstance,
 	type FastifyReply,
@@ -55,6 +57,7 @@ const REFUSED: Record<
 };
 
 const BODY_LIMIT = 64 * 1024;
+const RATE_LIMIT_PER_MINUTE = 120;
 // A caller's own request id is kept if it is short and plain; anything else
 // (newlines, markup, very long values) is replaced so it can't pollute logs.
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -95,7 +98,28 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 	app.addHook("onRequest", async (req, reply) => {
 		reply.header("x-request-id", req.id);
 	});
+	// A JSON API: nothing may be framed, scripted or loaded from responses.
+	app.register(helmet, {
+		contentSecurityPolicy: {
+			useDefaults: false,
+			directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+		},
+	});
 	registerAuth(app, { pool: deps.pool, logger: deps.logger });
+	// After authentication, so the limit belongs to the verified key; public
+	// routes count per address. In memory: fine for one instance.
+	app.register(rateLimit, {
+		global: true,
+		hook: "preHandler",
+		max: RATE_LIMIT_PER_MINUTE,
+		timeWindow: 60_000,
+		keyGenerator: (req) =>
+			req.auth ? `key:${req.auth.prefix}` : `ip:${req.ip}`,
+		errorResponseBuilder: (_req, context) =>
+			new ApiError("RATE_LIMITED", "too many requests; slow down", {
+				retryAfterSeconds: Math.max(1, Math.ceil(context.ttl / 1000)),
+			}),
+	});
 	app.addHook("onResponse", async (req, reply) => {
 		deps.logger?.info(
 			{
@@ -155,72 +179,80 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 		deps.logger?.warn({ request_id: req.id, target }, "authentication failed");
 	};
 
-	// Starts a Google Calendar connection for the key's workspace and returns
-	// the consent URL to open in a browser.
-	app.post("/v1/connect/google", requireScope("admin"), async (req, reply) => {
-		if (!deps.googleClientId) {
-			return reply.fail("UNAVAILABLE", "Google is not configured");
-		}
-		const workspaceId = req.auth?.workspaceId as string;
-		const consentUrl = await startGoogleConsent(
-			deps.pool,
-			deps.cipher,
-			workspaceId,
-			{ clientId: deps.googleClientId, publicUrl: deps.publicUrl },
-		);
-		return reply.envelope({ consent_url: consentUrl });
-	});
-
-	registerRoutes(app, {
-		pool: deps.pool,
-		cipher: deps.cipher,
-		request,
-		cursorSecret: deps.cursorSecret ?? randomBytes(32),
-		enqueueSync: deps.enqueueSync,
-	});
-
-	// Public: Google redirects the browser here; the single-use state is the guard.
-	app.get<{ Querystring: Record<string, unknown> }>(
-		"/oauth/google/callback",
-		publicRoute,
-		async (req, reply) => {
-			const clientSecret = deps.googleClientSecret?.();
-			if (!deps.googleClientId || !clientSecret) {
-				return reply.fail("UNAVAILABLE", "Google is not configured");
-			}
-			const state = text(req.query.state);
-			const code = text(req.query.code);
-			const declined = text(req.query.error) !== undefined;
-			if (!state || (!code && !declined)) {
-				return reply.fail(
-					"VALIDATION_ERROR",
-					"the callback needs a state and a code",
+	// The application routes load after the plugins above, so every route gets
+	// the rate limit (plugins attach to routes as they are registered).
+	app.register(async (scope) => {
+		// Starts a Google Calendar connection for the key's workspace and returns
+		// the consent URL to open in a browser.
+		scope.post(
+			"/v1/connect/google",
+			requireScope("admin"),
+			async (req, reply) => {
+				if (!deps.googleClientId) {
+					return reply.fail("UNAVAILABLE", "Google is not configured");
+				}
+				const workspaceId = req.auth?.workspaceId as string;
+				const consentUrl = await startGoogleConsent(
+					deps.pool,
+					deps.cipher,
+					workspaceId,
+					{ clientId: deps.googleClientId, publicUrl: deps.publicUrl },
 				);
-			}
-			const result = await completeGoogleConsent(
-				deps.pool,
-				deps.cipher,
-				request,
-				{
-					state,
-					code,
-					declined,
-					clientId: deps.googleClientId,
-					clientSecret,
-					publicUrl: deps.publicUrl,
-				},
-				deps.logger,
-			);
-			if (result.ok) {
-				return reply.envelope({ source_id: result.sourceId });
-			}
-			if (result.reason === "invalid_state") {
-				await authFailed(req, "oauth.google.callback");
-			}
-			const [errCode, message] = REFUSED[result.reason];
-			return reply.fail(errCode, message);
-		},
-	);
+				return reply.envelope({ consent_url: consentUrl });
+			},
+		);
+
+		registerRoutes(scope, {
+			pool: deps.pool,
+			cipher: deps.cipher,
+			request,
+			cursorSecret: deps.cursorSecret ?? randomBytes(32),
+			enqueueSync: deps.enqueueSync,
+		});
+
+		// Public: Google redirects the browser here; the single-use state is the guard.
+		scope.get<{ Querystring: Record<string, unknown> }>(
+			"/oauth/google/callback",
+			publicRoute,
+			async (req, reply) => {
+				const clientSecret = deps.googleClientSecret?.();
+				if (!deps.googleClientId || !clientSecret) {
+					return reply.fail("UNAVAILABLE", "Google is not configured");
+				}
+				const state = text(req.query.state);
+				const code = text(req.query.code);
+				const declined = text(req.query.error) !== undefined;
+				if (!state || (!code && !declined)) {
+					return reply.fail(
+						"VALIDATION_ERROR",
+						"the callback needs a state and a code",
+					);
+				}
+				const result = await completeGoogleConsent(
+					deps.pool,
+					deps.cipher,
+					request,
+					{
+						state,
+						code,
+						declined,
+						clientId: deps.googleClientId,
+						clientSecret,
+						publicUrl: deps.publicUrl,
+					},
+					deps.logger,
+				);
+				if (result.ok) {
+					return reply.envelope({ source_id: result.sourceId });
+				}
+				if (result.reason === "invalid_state") {
+					await authFailed(req, "oauth.google.callback");
+				}
+				const [errCode, message] = REFUSED[result.reason];
+				return reply.fail(errCode, message);
+			},
+		);
+	});
 
 	return app;
 }

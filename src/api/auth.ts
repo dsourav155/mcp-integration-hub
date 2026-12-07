@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type pg from "pg";
+import { ApiError } from "../core/errors.js";
 import type { Logger } from "../log.js";
 import { type ApiKeyIdentity, authenticate, type Scope } from "./keys.js";
 
@@ -31,6 +32,12 @@ export const requireScope = (scope: Scope) => ({ config: { scope } });
 export const publicRoute = { config: { public: true } };
 
 const UNAUTHENTICATED = "a valid API key is required";
+// Failed key checks per address per minute before the address is turned away
+// without looking anything up: a flood of bad keys can't make every request
+// cost a key lookup and an audit row.
+const MAX_FAILURES = 30;
+const FAILURE_WINDOW_MS = 60_000;
+const MAX_TRACKED = 10_000;
 // Only the prefix of whatever was presented is ever recorded.
 const PRESENTED_PREFIX = /^Bearer hub_([0-9A-Za-z]{8})_/;
 
@@ -79,14 +86,50 @@ export function registerAuth(
 		);
 	};
 
+	const failures = new Map<string, { count: number; resetAt: number }>();
+	const throttled = (ip: string): number | null => {
+		const entry = failures.get(ip);
+		if (!entry) return null;
+		if (Date.now() >= entry.resetAt) {
+			failures.delete(ip);
+			return null;
+		}
+		return entry.count >= MAX_FAILURES ? entry.resetAt : null;
+	};
+	const recordFailure = (ip: string) => {
+		const now = Date.now();
+		const entry = failures.get(ip);
+		if (entry && now < entry.resetAt) {
+			entry.count++;
+			return;
+		}
+		if (failures.size >= MAX_TRACKED) failures.clear();
+		failures.set(ip, { count: 1, resetAt: now + FAILURE_WINDOW_MS });
+	};
+
 	app.addHook("onRequest", async (req, reply) => {
 		const config = req.routeOptions.config;
 		// Unknown routes fall through to the 404 handler.
 		if (req.routeOptions.url === undefined || config.public) return;
 
+		const blockedUntil = throttled(req.ip);
+		if (blockedUntil !== null) {
+			throw new ApiError(
+				"RATE_LIMITED",
+				"too many failed attempts; slow down",
+				{
+					retryAfterSeconds: Math.max(
+						1,
+						Math.ceil((blockedUntil - Date.now()) / 1000),
+					),
+				},
+			);
+		}
+
 		const header = req.headers.authorization;
 		const identity = await authenticate(deps.pool, header);
 		if (!identity) {
+			recordFailure(req.ip);
 			const actor = header?.match(PRESENTED_PREFIX)?.[1] ?? "unknown";
 			await refuse(req, actor, null, "denied");
 			return reply.fail("UNAUTHENTICATED", UNAUTHENTICATED);
