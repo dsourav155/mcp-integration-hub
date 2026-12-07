@@ -116,6 +116,24 @@ describe("p4 per-host politeness", () => {
 		expect(starts).toEqual([0, 1000]);
 	});
 
+	it("keeps the full gap even when a timer fires early", async () => {
+		// Real timers can wake about 1 ms before the requested time.
+		const early = async (ms: number) => {
+			vi.setSystemTime(Date.now() + Math.max(1, ms - 1));
+		};
+		const polite = createPoliteness({ sleep: early });
+		const starts: number[] = [];
+		const task = async () => {
+			starts.push(Date.now() - T0);
+		};
+		await Promise.all([
+			polite.run("https://feeds.example.com/a", 1000, task),
+			polite.run("https://feeds.example.com/b", 1000, task),
+			polite.run("https://feeds.example.com/c", 1000, task),
+		]);
+		expect(starts).toEqual([0, 1000, 2000]);
+	});
+
 	it("doesn't wait before the first request to a host, or after a long pause", async () => {
 		const polite = createPoliteness();
 		const starts: number[] = [];

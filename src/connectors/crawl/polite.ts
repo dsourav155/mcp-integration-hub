@@ -7,7 +7,10 @@ const sleep = (ms: number) =>
 // starts at least `delayMs` (the site's Crawl-delay, never under 1 s) after
 // the previous one started. Different hosts don't wait for each other.
 // Hosts come from a short allow-list, so the map stays small.
-export function createPoliteness() {
+export function createPoliteness(
+	deps: { sleep?: (ms: number) => Promise<void> } = {},
+) {
+	const pause = deps.sleep ?? sleep;
 	const hosts = new Map<string, { tail: Promise<void>; lastStart: number }>();
 
 	return {
@@ -25,8 +28,14 @@ export function createPoliteness() {
 			const gap = Math.max(MIN_DELAY_MS, delayMs);
 			const slot = state;
 			const result = slot.tail.then(async () => {
-				const wait = slot.lastStart + gap - Date.now();
-				if (wait > 0) await sleep(wait);
+				// Timers can fire a little early: check the clock again after waking.
+				for (
+					let wait = slot.lastStart + gap - Date.now();
+					wait > 0;
+					wait = slot.lastStart + gap - Date.now()
+				) {
+					await pause(wait);
+				}
 				slot.lastStart = Date.now();
 				return task();
 			});
