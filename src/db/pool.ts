@@ -2,8 +2,11 @@ import pg from "pg";
 
 export type Queryable = Pick<pg.Pool, "query">;
 
-export function createPool(databaseUrl: string): pg.Pool {
-	return new pg.Pool({
+export function createPool(
+	databaseUrl: string,
+	onError: (err: Error) => void = () => {},
+): pg.Pool {
+	const pool = new pg.Pool({
 		connectionString: databaseUrl,
 		max: 10,
 		connectionTimeoutMillis: 5_000,
@@ -11,4 +14,10 @@ export function createPool(databaseUrl: string): pg.Pool {
 		// A runaway query is cancelled by Postgres instead of holding a connection.
 		statement_timeout: 30_000,
 	});
+	// An idle connection that dies (database restart, network drop) is
+	// reported here. Without a listener Node treats it as fatal and the whole
+	// process exits; with one, the pool discards it and opens a new one on the
+	// next query, so the service rides out the outage.
+	pool.on("error", onError);
+	return pool;
 }
