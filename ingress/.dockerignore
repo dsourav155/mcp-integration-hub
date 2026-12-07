@@ -1,0 +1,6 @@
+# Only go.mod, go.sum and the non-test sources go into the build.
+*
+!go.mod
+!go.sum
+!*.go
+*_test.go
