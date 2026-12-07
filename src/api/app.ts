@@ -5,6 +5,8 @@ import Fastify, {
 } from "fastify";
 import type pg from "pg";
 import type { Cipher } from "../core/crypto.js";
+import { failure, ok } from "../core/envelope.js";
+import { ApiError, ERROR_STATUS, type ErrorCode } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { consumeConnectToken } from "../db/connect-tokens.js";
 import { createHttpClient, type HttpRequest } from "../http/client.js";
@@ -25,42 +27,118 @@ export interface AppDeps {
 	logger?: Logger;
 }
 
+declare module "fastify" {
+	interface FastifyReply {
+		/** Sends `data` in the success envelope. */
+		envelope(data: unknown, status?: number): FastifyReply;
+		/** Sends an error in the envelope with its code's status. */
+		fail(code: ErrorCode, message: string): FastifyReply;
+	}
+}
+
 const REFUSED: Record<
 	Exclude<ConsentResult, { ok: true }>["reason"],
-	[number, string, string]
+	[ErrorCode, string]
 > = {
 	invalid_state: [
-		401,
 		"UNAUTHENTICATED",
 		"this sign-in link is invalid, expired or already used",
 	],
-	declined: [403, "FORBIDDEN", "calendar access was declined"],
-	scope_missing: [403, "FORBIDDEN", "calendar read access was not granted"],
-	exchange_failed: [502, "UPSTREAM_ERROR", "Google did not accept the sign-in"],
+	declined: ["FORBIDDEN", "calendar access was declined"],
+	scope_missing: ["FORBIDDEN", "calendar read access was not granted"],
+	exchange_failed: ["UPSTREAM_ERROR", "Google did not accept the sign-in"],
 };
+
+const BODY_LIMIT = 64 * 1024;
+// A caller's own request id is kept if it is short and plain; anything else
+// (newlines, markup, very long values) is replaced so it can't pollute logs.
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
 
 const text = (v: unknown) =>
 	typeof v === "string" && v !== "" ? v : undefined;
 
-function fail(
-	reply: FastifyReply,
-	status: number,
-	code: string,
-	message: string,
-) {
-	return reply.code(status).send({
-		ok: false,
-		data: null,
-		error: { code, message },
-		request_id: reply.request.id,
-	});
-}
-
-// Only the OAuth start route so far. Fastify's own request logging is off:
-// URLs here carry one-time tokens, so nothing logs a query string.
+// Fastify's own request logging is off: URLs here carry one-time tokens, so
+// the access log below records the route pattern, never the URL.
 export function buildApp(deps: AppDeps): FastifyInstance {
-	const app = Fastify({ logger: false, genReqId: () => newId() });
+	const app = Fastify({
+		logger: false,
+		bodyLimit: BODY_LIMIT,
+		genReqId: (req) => {
+			const given = req.headers["x-request-id"];
+			return typeof given === "string" && REQUEST_ID.test(given)
+				? given
+				: newId();
+		},
+	});
 	const request = deps.request ?? createHttpClient({ logger: deps.logger });
+
+	app.decorateReply(
+		"envelope",
+		function (this: FastifyReply, data: unknown, status = 200) {
+			return this.code(status).send(ok(data, this.request.id));
+		},
+	);
+	app.decorateReply(
+		"fail",
+		function (this: FastifyReply, code: ErrorCode, message: string) {
+			return this.code(ERROR_STATUS[code]).send(
+				failure(code, message, this.request.id),
+			);
+		},
+	);
+
+	app.addHook("onRequest", async (req, reply) => {
+		reply.header("x-request-id", req.id);
+	});
+	app.addHook("onResponse", async (req, reply) => {
+		deps.logger?.info(
+			{
+				request_id: req.id,
+				method: req.method,
+				route: req.routeOptions.url ?? "(no route)",
+				status: reply.statusCode,
+				ms: Math.round(reply.elapsedTime),
+			},
+			"request",
+		);
+	});
+
+	app.setNotFoundHandler((_req, reply) => {
+		reply.fail("NOT_FOUND", "no such route");
+	});
+
+	app.setErrorHandler((err, req, reply) => {
+		if (err instanceof ApiError) {
+			if (err.retryAfterSeconds !== undefined) {
+				reply.header("retry-after", String(err.retryAfterSeconds));
+			}
+			return reply
+				.code(err.status)
+				.send(failure(err.code, err.message, req.id, err.details));
+		}
+		const fastifyError = err as { statusCode?: number; code?: string };
+		if (fastifyError.statusCode === 413) {
+			return reply.fail("PAYLOAD_TOO_LARGE", "the request body is too large");
+		}
+		if (
+			fastifyError.code?.startsWith("FST_") &&
+			fastifyError.statusCode !== undefined &&
+			fastifyError.statusCode >= 400 &&
+			fastifyError.statusCode < 500
+		) {
+			return reply.fail("VALIDATION_ERROR", "the request could not be read");
+		}
+		// Anything else is a bug or an outage: the details stay in the logs.
+		deps.logger?.error(
+			{
+				request_id: req.id,
+				error: (err as Error).name,
+				message: (err as Error).message,
+			},
+			"unhandled error",
+		);
+		return reply.fail("INTERNAL_ERROR", "internal error");
+	});
 
 	const authFailed = async (req: FastifyRequest, target: string) => {
 		await deps.pool.query(
@@ -75,15 +153,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 		"/oauth/google/start",
 		async (req, reply) => {
 			if (!deps.googleClientId) {
-				return fail(reply, 503, "UNAVAILABLE", "Google is not configured");
+				return reply.fail("UNAVAILABLE", "Google is not configured");
 			}
 			const token = typeof req.query.token === "string" ? req.query.token : "";
 			const workspaceId = await consumeConnectToken(deps.pool, token);
 			if (!workspaceId) {
 				await authFailed(req, "oauth.google.start");
-				return fail(
-					reply,
-					401,
+				return reply.fail(
 					"UNAUTHENTICATED",
 					"the connect link is invalid, expired or already used",
 				);
@@ -103,15 +179,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 		async (req, reply) => {
 			const clientSecret = deps.googleClientSecret?.();
 			if (!deps.googleClientId || !clientSecret) {
-				return fail(reply, 503, "UNAVAILABLE", "Google is not configured");
+				return reply.fail("UNAVAILABLE", "Google is not configured");
 			}
 			const state = text(req.query.state);
 			const code = text(req.query.code);
 			const declined = text(req.query.error) !== undefined;
 			if (!state || (!code && !declined)) {
-				return fail(
-					reply,
-					422,
+				return reply.fail(
 					"VALIDATION_ERROR",
 					"the callback needs a state and a code",
 				);
@@ -131,18 +205,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 				deps.logger,
 			);
 			if (result.ok) {
-				return reply.send({
-					ok: true,
-					data: { source_id: result.sourceId },
-					error: null,
-					request_id: req.id,
-				});
+				return reply.envelope({ source_id: result.sourceId });
 			}
 			if (result.reason === "invalid_state") {
 				await authFailed(req, "oauth.google.callback");
 			}
-			const [status, errCode, message] = REFUSED[result.reason];
-			return fail(reply, status, errCode, message);
+			const [errCode, message] = REFUSED[result.reason];
+			return reply.fail(errCode, message);
 		},
 	);
 
