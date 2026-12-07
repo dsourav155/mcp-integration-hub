@@ -48,3 +48,4 @@ tests/integration/p6-openapi.test.ts
 tests/integration/p7-mcp-stdio.test.ts
 tests/integration/p7-mcp-read-tools.test.ts
 tests/integration/p7-mcp-sync-now.test.ts
+tests/integration/p7-mcp-http.test.ts

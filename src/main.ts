@@ -12,8 +12,8 @@ import { createLogger } from "./log.js";
 import { createBoss, syncEnqueuer } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
-// Starts the roles in HUB_ROLES in one process. The mcp role is accepted
-// and started once it's built.
+// Starts the roles in HUB_ROLES in one process. api and mcp share one HTTP
+// server: api serves the REST routes, mcp adds MCP over HTTP at /mcp.
 export async function start(
 	env: Record<string, string | undefined>,
 ): Promise<() => Promise<void>> {
@@ -48,7 +48,7 @@ export async function start(
 		});
 		stops.push(() => worker.stop());
 	}
-	if (config.roles.includes("api")) {
+	if (config.roles.includes("api") || config.roles.includes("mcp")) {
 		const app = buildApp({
 			pool,
 			cipher,
@@ -63,6 +63,9 @@ export async function start(
 				.update("hub pagination cursor v1")
 				.digest(),
 			enqueueSync: syncEnqueuer(boss, "api"),
+			mcp: config.roles.includes("mcp")
+				? { allowedOrigins: config.mcpOrigins }
+				: undefined,
 			request: createHttpClient({ logger }),
 			logger,
 		});

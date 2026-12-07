@@ -25,6 +25,7 @@ import { audit } from "../db/audit.js";
 import { createHttpClient, type HttpRequest } from "../http/client.js";
 import { VERSION } from "../index.js";
 import type { Logger } from "../log.js";
+import { type McpHttpOptions, registerMcpHttp } from "../mcp/http.js";
 import {
 	type ConsentResult,
 	completeGoogleConsent,
@@ -45,6 +46,8 @@ export interface AppDeps {
 	/** Signs pagination cursors; a random one (valid for this process) if absent. */
 	cursorSecret?: Buffer;
 	enqueueSync?: RouteDeps["enqueueSync"];
+	/** Serves MCP over Streamable HTTP at /mcp when set. */
+	mcp?: McpHttpOptions;
 }
 
 declare module "fastify" {
@@ -286,6 +289,22 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 			cursorSecret: deps.cursorSecret ?? randomBytes(32),
 			enqueueSync: deps.enqueueSync,
 		});
+
+		if (deps.mcp) {
+			registerMcpHttp(
+				scope,
+				{
+					pool: deps.pool,
+					enqueueSync: deps.enqueueSync,
+					onError: (err) =>
+						deps.logger?.error(
+							{ error: (err as Error).name },
+							"mcp tool failed",
+						),
+				},
+				deps.mcp,
+			);
+		}
 
 		// Public: Google redirects the browser here; the single-use state is the guard.
 		api.get(

@@ -12,6 +12,7 @@ const LOG_LEVELS = [
 
 const KNOWN_HUB_VARS = new Set([
 	"HUB_MCP_KEY",
+	"HUB_MCP_ORIGINS",
 	"HUB_ROLES",
 	"HUB_PORT",
 	"HUB_LOG_LEVEL",
@@ -56,6 +57,27 @@ const schema = z.object({
 	GOOGLE_CLIENT_SECRET: z.string().optional(),
 	GITHUB_WEBHOOK_SECRET: z.string().optional(),
 	HUB_MCP_KEY: z.string().optional(),
+	// Browser origins allowed to call /mcp, comma-separated (e.g. a local
+	// MCP Inspector). Clients that send no Origin header are always allowed.
+	HUB_MCP_ORIGINS: z
+		.string()
+		.default("")
+		.transform((s) =>
+			s
+				.split(",")
+				.map((o) => o.trim())
+				.filter(Boolean),
+		)
+		.pipe(
+			z.array(
+				z
+					.url()
+					.refine(
+						(u) => URL.canParse(u) && new URL(u).origin === u,
+						"must be an origin like https://host:port",
+					),
+			),
+		),
 	OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
 	NODE_ENV: z.string().optional(),
 });
@@ -70,6 +92,7 @@ export interface Config {
 	readonly logLevel: LogLevel;
 	readonly publicUrl: string;
 	readonly crawlAllowlist: string;
+	readonly mcpOrigins: readonly string[];
 	readonly googleClientId: string | undefined;
 	readonly otelEndpoint: string | undefined;
 	readonly production: boolean;
@@ -128,6 +151,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 		logLevel: v.HUB_LOG_LEVEL,
 		publicUrl: v.HUB_PUBLIC_URL,
 		crawlAllowlist: v.HUB_CRAWL_ALLOWLIST,
+		mcpOrigins: Object.freeze(v.HUB_MCP_ORIGINS),
 		googleClientId: v.GOOGLE_CLIENT_ID,
 		otelEndpoint: v.OTEL_EXPORTER_OTLP_ENDPOINT,
 		production,
@@ -145,6 +169,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 				logLevel: config.logLevel,
 				publicUrl: config.publicUrl,
 				crawlAllowlist: config.crawlAllowlist,
+				mcpOrigins: config.mcpOrigins,
 				googleClientId: config.googleClientId,
 				otelEndpoint: config.otelEndpoint,
 				production: config.production,
