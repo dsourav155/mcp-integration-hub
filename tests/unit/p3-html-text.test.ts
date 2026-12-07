@@ -31,6 +31,15 @@ describe("p3 HTML to plain text", () => {
 		expect(htmlToText("&amp;lt;")).toBe("&lt;");
 	});
 
+	it("decodes common named entities, and leaves unknown ones as text", () => {
+		expect(
+			htmlToText(
+				"It&rsquo;s &ldquo;real&rdquo; &ndash; really &mdash; done&hellip; &lsquo;x&rsquo; &laquo;y&raquo; &copy; &euro;5 &times;2 &deg;C &bull; &trade;",
+			),
+		).toBe("It’s “real” – really — done… ‘x’ «y» © €5 ×2 °C • ™");
+		expect(htmlToText("&bogus; &AMP; &Ldquo;")).toBe("&bogus; & &Ldquo;");
+	});
+
 	it("collapses whitespace and leaves plain text alone", () => {
 		expect(htmlToText("  plain\t\ttext \n\n\n\n next  ")).toBe(
 			"plain text\n\nnext",
