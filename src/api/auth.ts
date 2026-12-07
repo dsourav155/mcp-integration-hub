@@ -4,6 +4,7 @@ import { ApiError } from "../core/errors.js";
 import { audit } from "../db/audit.js";
 import type { Logger } from "../log.js";
 import { type ApiKeyIdentity, authenticate, type Scope } from "./keys.js";
+import { ErrorEnvelope } from "./schemas.js";
 
 declare module "fastify" {
 	interface FastifyContextConfig {
@@ -54,7 +55,24 @@ export function registerAuth(
 	app.decorateRequest("auth", null);
 
 	app.addHook("onRoute", (route) => {
+		// The interactive docs and their static files are public pages.
+		if (route.url === "/docs" || route.url.startsWith("/docs/")) {
+			route.config = { ...route.config, public: true };
+		}
 		const config = route.config ?? {};
+		// Every documented route gets the auth requirement and the error
+		// envelope for all 4xx and 5xx answers, in one place.
+		if (route.schema && !route.schema.hide) {
+			route.schema = {
+				...route.schema,
+				...(config.public ? {} : { security: [{ apiKey: [] }] }),
+				response: {
+					...(route.schema.response as object),
+					"4xx": ErrorEnvelope,
+					"5xx": ErrorEnvelope,
+				},
+			};
+		}
 		if (!config.public && !config.scope) {
 			throw new Error(
 				`route ${route.url} must declare a scope or be marked public`,
