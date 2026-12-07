@@ -31,6 +31,7 @@ import {
 	completeGoogleConsent,
 	startGoogleConsent,
 } from "../oauth/google.js";
+import { nameRequestSpan } from "../obs/tracing.js";
 import { publicRoute, registerAuth, requireScope } from "./auth.js";
 import { type RouteDeps, registerRoutes } from "./routes.js";
 import { envelope } from "./schemas.js";
@@ -116,6 +117,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
 	app.addHook("onRequest", async (req, reply) => {
 		reply.header("x-request-id", req.id);
+		nameRequestSpan(req.method, req.routeOptions.url, req.id);
 	});
 	// A JSON API: nothing may be framed, scripted or loaded from responses.
 	app.register(helmet, {

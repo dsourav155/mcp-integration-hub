@@ -9,6 +9,7 @@ import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { createHttpClient } from "./http/client.js";
 import { createLogger } from "./log.js";
+import { stopTracing } from "./obs/tracing.js";
 import { createBoss, syncEnqueuer } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
@@ -81,6 +82,7 @@ export async function start(
 		for (const stop of stops) await stop();
 		await boss.stop({ graceful: true });
 		await pool.end();
+		await stopTracing();
 		logger.info("stopped");
 	};
 }

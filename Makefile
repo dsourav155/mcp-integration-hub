@@ -47,7 +47,7 @@ cli: build ## Run the CLI, e.g. make cli ARGS="dead list"
 	node dist/cli.js $(ARGS)
 
 start: build ## Run the service with the roles in HUB_ROLES (Ctrl-C stops it)
-	node dist/main.js
+	node --import ./dist/obs/register.js dist/main.js
 
 migrate: ## Apply pending migrations to DATABASE_URL (default: local Postgres)
 	pnpm node-pg-migrate up -m migrations

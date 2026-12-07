@@ -2,6 +2,7 @@ import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
 import { audit } from "../db/audit.js";
 import type { Queryable } from "../db/pool.js";
 import type { SourceKind } from "../db/repo.js";
+import { traceJob } from "../obs/tracing.js";
 import {
 	deadLetterOf,
 	EVENT_QUEUE,
@@ -87,12 +88,24 @@ export function work<Q extends QueueName>(
 		{ ...options, batchSize: 1 },
 		async ([job]) => {
 			if (!job) return;
-			try {
-				await handler(job.data);
-			} catch (err) {
-				if (err instanceof PermanentError) return { permanent: err.message };
-				throw err;
-			}
+			const sourceId = (job.data as { sourceId?: unknown }).sourceId;
+			return traceJob(
+				{
+					id: job.id,
+					queue,
+					sourceId: typeof sourceId === "string" ? sourceId : undefined,
+				},
+				async () => {
+					try {
+						await handler(job.data);
+					} catch (err) {
+						if (err instanceof PermanentError) {
+							return { permanent: err.message };
+						}
+						throw err;
+					}
+				},
+			);
 		},
 	);
 }

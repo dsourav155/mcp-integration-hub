@@ -1,5 +1,6 @@
 import type pg from "pg";
 import type { PgBoss } from "pg-boss";
+import { inSpan } from "../obs/tracing.js";
 import { EVENT_QUEUE } from "./jobs.js";
 
 export const BATCH = 100;
@@ -30,11 +31,18 @@ export async function relayOnce(
 			 FOR UPDATE SKIP LOCKED`,
 			[BATCH],
 		);
-		for (const event of rows) await publish(event);
+		// One span per non-empty batch: idle polls stay out of the traces.
 		if (rows.length > 0) {
-			await tx.query(
-				"UPDATE outbox SET delivered_at = now() WHERE id = ANY($1::bigint[])",
-				[rows.map((r) => r.id)],
+			await inSpan(
+				"outbox relay",
+				{ "outbox.events": rows.length },
+				async () => {
+					for (const event of rows) await publish(event);
+					await tx.query(
+						"UPDATE outbox SET delivered_at = now() WHERE id = ANY($1::bigint[])",
+						[rows.map((r) => r.id)],
+					);
+				},
 			);
 		}
 		await tx.query("COMMIT");
