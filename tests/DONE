@@ -30,3 +30,4 @@ tests/integration/p3-token-refresh.test.ts
 tests/unit/p3-html-text.test.ts
 tests/integration/p3-gcal.test.ts
 tests/integration/p3-purge.test.ts
+tests/unit/p4-ssrf.test.ts
