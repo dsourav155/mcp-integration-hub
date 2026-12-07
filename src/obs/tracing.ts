@@ -60,6 +60,8 @@ class RedactingProcessor implements SpanProcessor {
 	async shutdown(): Promise<void> {}
 }
 
+const UNTRACED_PATHS = new Set(["/health", "/ready", "/metrics"]);
+
 let current: Tracing | undefined;
 
 // Starts tracing when there is somewhere to send spans: an OTLP endpoint
@@ -99,8 +101,12 @@ export function startTracing(options: {
 	trace.setGlobalTracerProvider(provider);
 	registerInstrumentations({
 		instrumentations: [
-			// Headers and bodies are never recorded (the default).
-			new HttpInstrumentation(),
+			// Headers and bodies are never recorded (the default). Probes and
+			// scrapes arrive every few seconds and would drown real traces.
+			new HttpInstrumentation({
+				ignoreIncomingRequestHook: (req) =>
+					UNTRACED_PATHS.has((req.url ?? "").split("?")[0] ?? ""),
+			}),
 			new UndiciInstrumentation(),
 			// Only queries made inside a request or job: background polling
 			// by the queue would otherwise flood the traces. SQL text is

@@ -24,11 +24,14 @@ export async function start(
 	const databaseUrl = config.secrets.databaseUrl();
 	await migrate(databaseUrl, "up");
 
-	const pool = createPool(databaseUrl);
+	const pool = createPool(databaseUrl, (err) =>
+		logger.warn({ error: err.name }, "database connection lost"),
+	);
 	const boss = createBoss(databaseUrl, (err) =>
 		logger.error({ error: err.name }, "queue error"),
 	);
 	await boss.start();
+	let queueUp = true;
 	setQueueStats(queueStats(boss));
 
 	const cipher = createCipher(config.secrets.encryptionKeys());
@@ -66,6 +69,11 @@ export async function start(
 				.update("hub pagination cursor v1")
 				.digest(),
 			enqueueSync: syncEnqueuer(boss, "api"),
+			status: {
+				roles: config.roles,
+				commit: config.commit,
+				queueReady: () => queueUp,
+			},
 			mcp: config.roles.includes("mcp")
 				? { allowedOrigins: config.mcpOrigins }
 				: undefined,
@@ -82,6 +90,7 @@ export async function start(
 
 	return async () => {
 		for (const stop of stops) await stop();
+		queueUp = false;
 		await boss.stop({ graceful: true });
 		await pool.end();
 		await stopTracing();

@@ -79,6 +79,11 @@ const schema = z.object({
 			),
 		),
 	OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+	// Set by the host on deploy (Render); shown on /health and the status page.
+	RENDER_GIT_COMMIT: z
+		.string()
+		.regex(/^[0-9a-f]{7,40}$/)
+		.optional(),
 	NODE_ENV: z.string().optional(),
 });
 
@@ -95,6 +100,8 @@ export interface Config {
 	readonly mcpOrigins: readonly string[];
 	readonly googleClientId: string | undefined;
 	readonly otelEndpoint: string | undefined;
+	/** Short commit hash of this build, or "dev". */
+	readonly commit: string;
 	readonly production: boolean;
 	readonly secrets: {
 		readonly databaseUrl: () => string;
@@ -154,6 +161,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 		mcpOrigins: Object.freeze(v.HUB_MCP_ORIGINS),
 		googleClientId: v.GOOGLE_CLIENT_ID,
 		otelEndpoint: v.OTEL_EXPORTER_OTLP_ENDPOINT,
+		commit: v.RENDER_GIT_COMMIT?.slice(0, 12) ?? "dev",
 		production,
 		secrets: Object.freeze({
 			databaseUrl: () => v.DATABASE_URL,
@@ -172,6 +180,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 				mcpOrigins: config.mcpOrigins,
 				googleClientId: config.googleClientId,
 				otelEndpoint: config.otelEndpoint,
+				commit: config.commit,
 				production: config.production,
 				secrets: {
 					databaseUrl: REDACTED,

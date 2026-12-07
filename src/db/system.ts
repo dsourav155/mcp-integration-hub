@@ -59,3 +59,25 @@ export async function findGithubSourcesWatching(
 	);
 	return rows.map((r) => r.id);
 }
+
+export interface SourceStatusCount {
+	kind: string;
+	status: string;
+	count: number;
+	lastSyncedAt: Date | null;
+}
+
+// Counts per source kind and status across all workspaces, for the public
+// status page: no ids, names or accounts.
+export async function sourceStatusSummary(
+	db: Queryable,
+): Promise<SourceStatusCount[]> {
+	const { rows } = await db.query<SourceStatusCount>(
+		`SELECT s.kind, s.status, count(*)::int AS count,
+		        max(c.updated_at) AS "lastSyncedAt"
+		 FROM sources s LEFT JOIN sync_cursors c ON c.source_id = s.id
+		 GROUP BY s.kind, s.status
+		 ORDER BY s.kind, s.status`,
+	);
+	return rows;
+}

@@ -84,6 +84,9 @@ const snapshot = () => {
 	return lastStats;
 };
 
+/** The current queue stats (shared with the scrape in progress, if any). */
+export const readQueueStats = (): Promise<QueueStat[]> => snapshot();
+
 export const queueDepth = new Gauge({
 	name: "hub_queue_depth",
 	help: "Jobs waiting in each queue.",

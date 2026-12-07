@@ -36,6 +36,7 @@ import { nameRequestSpan } from "../obs/tracing.js";
 import { publicRoute, registerAuth, requireScope } from "./auth.js";
 import { type RouteDeps, registerRoutes } from "./routes.js";
 import { envelope } from "./schemas.js";
+import { registerStatusRoutes, type StatusDeps } from "./status.js";
 
 export interface AppDeps {
 	pool: pg.Pool;
@@ -50,6 +51,8 @@ export interface AppDeps {
 	enqueueSync?: RouteDeps["enqueueSync"];
 	/** Serves MCP over Streamable HTTP at /mcp when set. */
 	mcp?: McpHttpOptions;
+	/** Build and readiness facts for /health, /ready and the status page. */
+	status?: StatusDeps;
 }
 
 declare module "fastify" {
@@ -291,6 +294,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 				);
 				return reply.envelope({ consent_url: consentUrl });
 			},
+		);
+
+		registerStatusRoutes(
+			scope,
+			deps.pool,
+			deps.status ?? { roles: [], commit: "dev", queueReady: () => true },
 		);
 
 		registerRoutes(scope, {

@@ -237,6 +237,21 @@ describe("p8 OpenTelemetry traces", () => {
 		expect(activeDuringPublish).toEqual(["outbox relay", "outbox relay"]);
 	});
 
+	it("leaves health probes out of the traces", async () => {
+		const { app, base } = await listen();
+		try {
+			await fetch(`${base}/health`);
+			await fetch(`${base}/ready`);
+			await fetch(`${base}/openapi.json`);
+			await waitFor(() => spans().find((s) => s.name === "GET /openapi.json"));
+			expect(spans().filter((s) => /\/(health|ready)/.test(s.name))).toEqual(
+				[],
+			);
+		} finally {
+			await app.close();
+		}
+	});
+
 	it("ignores database polling that isn't part of a request or job", async () => {
 		await db.pool.query("SELECT 1 AS background_poll");
 		await tracing.flush();

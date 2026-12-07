@@ -113,13 +113,17 @@ describe("p6 API keys and scopes on every route", () => {
 		const a = app();
 		await a.ready();
 		const publicRoutes = a.routeTable.filter((r) => r.public);
-		// Public means: Google's OAuth redirect, the spec, and the docs pages.
+		// Public means: Google's OAuth redirect, the spec, the docs pages, and
+		// the probes and status page (counts only, no workspace data).
 		// No API route may ever be public.
 		const allowed = (url: string) =>
 			url === "/oauth/google/callback" ||
 			url === "/openapi.json" ||
 			url === "/docs" ||
-			url.startsWith("/docs/");
+			url.startsWith("/docs/") ||
+			url === "/health" ||
+			url === "/ready" ||
+			url === "/";
 		for (const route of publicRoutes) {
 			expect(allowed(route.url), `${route.method} ${route.url}`).toBe(true);
 		}
@@ -128,6 +132,9 @@ describe("p6 API keys and scopes on every route", () => {
 				"GET /oauth/google/callback",
 				"GET /openapi.json",
 				"GET /docs",
+				"GET /health",
+				"GET /ready",
+				"GET /",
 			]),
 		);
 		for (const route of publicRoutes) {
