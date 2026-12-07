@@ -1,12 +1,20 @@
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import {
+	assertScopes,
+	createKey,
+	listKeys,
+	revokeKey,
+	type Scope,
+} from "./api/keys.js";
 import { loadConfig } from "./config.js";
 import { loadAllowList } from "./connectors/crawl/allowlist.js";
 import { GITHUB_LOGIN, GITHUB_REPO } from "./connectors/github.js";
 import { createConnectors } from "./connectors/index.js";
 import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
+import { newId } from "./core/ids.js";
 import { readSecret } from "./core/prompt.js";
 import { issueConnectToken } from "./db/connect-tokens.js";
 import {
@@ -40,6 +48,12 @@ commands:
                        crawl the public feeds and pages listed in config/crawl-allowlist.json
   source delete <id> --workspace <id> --yes
                        delete a source and all its data, and revoke Google access
+  workspace create <name>
+                       create a workspace and print its id
+  key create <workspace> --scopes read,sync,admin
+                       create an API key; it is printed once and never stored
+  key list <workspace> list a workspace's keys by prefix
+  key revoke <prefix>  revoke a key; its next request is refused
   connect google --workspace <id>
                        print a one-time link (10 minutes) that starts Google Calendar consent`;
 
@@ -65,6 +79,14 @@ export async function main(
 		return addCrawlSource(argv.slice(3), env, print);
 	if (command === "source" && sub === "delete" && arg)
 		return deleteSource(arg, argv.slice(3), env, print);
+	if (command === "workspace" && sub === "create" && argv.length === 3)
+		return createWorkspace(arg ?? "", env, print);
+	if (command === "key" && sub === "create" && arg)
+		return createApiKey(arg, argv.slice(3), env, print);
+	if (command === "key" && sub === "list" && arg && argv.length === 3)
+		return listApiKeys(arg, env, print);
+	if (command === "key" && sub === "revoke" && arg && argv.length === 3)
+		return revokeApiKey(arg, env, print);
 	if (command === "connect" && sub === "google")
 		return connectGoogle(argv.slice(2), env, print);
 	if (command === "dead" && sub === "list") return dead(env, print);
@@ -403,6 +425,139 @@ async function addCrawlSource(
 			print(`a crawl source already exists in workspace ${workspace}`);
 			return 1;
 		}
+		throw err;
+	} finally {
+		tx.release();
+		await pool.end();
+	}
+}
+
+async function createWorkspace(
+	name: string,
+	env: Env,
+	print: Print,
+): Promise<number> {
+	const trimmed = name.trim();
+	if (trimmed === "" || trimmed.length > 100) {
+		print("the workspace name must be 1 to 100 characters");
+		return 2;
+	}
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		const id = `ws_${newId()}`;
+		await pool.query("INSERT INTO workspaces (id, name) VALUES ($1, $2)", [
+			id,
+			trimmed,
+		]);
+		print(`created workspace ${id} (${trimmed})`);
+		return 0;
+	} finally {
+		await pool.end();
+	}
+}
+
+async function createApiKey(
+	workspace: string,
+	args: readonly string[],
+	env: Env,
+	print: Print,
+): Promise<number> {
+	let scopes: Scope[];
+	try {
+		const { values } = parseArgs({
+			args: [...args],
+			options: { scopes: { type: "string" } },
+			strict: true,
+		});
+		const list = (values.scopes ?? "").split(",").map((s) => s.trim());
+		assertScopes(list);
+		scopes = list;
+	} catch (err) {
+		print(
+			(err as Error).message.startsWith("scopes")
+				? (err as Error).message
+				: USAGE,
+		);
+		return 2;
+	}
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	const tx = await pool.connect();
+	try {
+		await tx.query("BEGIN");
+		const { key, prefix } = await createKey(tx, workspace, scopes);
+		await tx.query(
+			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'key.created', $2, 'ok')",
+			[workspace, prefix],
+		);
+		await tx.query("COMMIT");
+		print(`created key ${prefix} (${scopes.join(",")}) for ${workspace}`);
+		print(key);
+		print("This key is shown once and is not stored. Keep it somewhere safe.");
+		return 0;
+	} catch (err) {
+		await tx.query("ROLLBACK");
+		if ((err as { code?: string }).code === "23503") {
+			print(`workspace ${workspace} not found`);
+			return 1;
+		}
+		throw err;
+	} finally {
+		tx.release();
+		await pool.end();
+	}
+}
+
+async function listApiKeys(
+	workspace: string,
+	env: Env,
+	print: Print,
+): Promise<number> {
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		const keys = await listKeys(pool, workspace);
+		if (keys.length === 0) print(`no keys in ${workspace}`);
+		for (const k of keys) {
+			const state = k.revokedAt
+				? `revoked ${k.revokedAt.toISOString()}`
+				: `last used ${k.lastUsedAt?.toISOString() ?? "never"}`;
+			print(
+				`${k.prefix}  ${k.scopes.join(",")}  created ${k.createdAt.toISOString()}  ${state}`,
+			);
+		}
+		return 0;
+	} finally {
+		await pool.end();
+	}
+}
+
+async function revokeApiKey(
+	prefix: string,
+	env: Env,
+	print: Print,
+): Promise<number> {
+	const config = loadConfig(env);
+	const pool = createPool(config.secrets.databaseUrl());
+	const tx = await pool.connect();
+	try {
+		await tx.query("BEGIN");
+		const revoked = await revokeKey(tx, prefix);
+		if (!revoked) {
+			await tx.query("ROLLBACK");
+			print(`no active key with prefix ${prefix}`);
+			return 1;
+		}
+		await tx.query(
+			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'key.revoked', $2, 'ok')",
+			[revoked.workspaceId, prefix],
+		);
+		await tx.query("COMMIT");
+		print(`revoked key ${prefix}`);
+		return 0;
+	} catch (err) {
+		await tx.query("ROLLBACK");
 		throw err;
 	} finally {
 		tx.release();
