@@ -5,6 +5,7 @@ import { loadCredential, saveCredential } from "../db/credentials.js";
 import { type UpsertResult, upsertItems } from "../db/items.js";
 import { forWorkspace } from "../db/repo.js";
 import { RateLimited } from "../http/client.js";
+import { startSyncTimer } from "../obs/metrics.js";
 import { PermanentError } from "../queue/jobs.js";
 import type { Connector } from "./types.js";
 
@@ -94,6 +95,7 @@ export async function runSync<Cursor>(options: {
 		}
 	};
 
+	const finished = startSyncTimer(source.kind);
 	await repo.setSourceStatus(sourceId, "syncing", undefined);
 	try {
 		await connector.sync(
@@ -109,14 +111,17 @@ export async function runSync<Cursor>(options: {
 			emit,
 		);
 		await repo.setSourceStatus(sourceId, "healthy", null);
+		finished({ result: "ok", ...total });
 		return total;
 	} catch (err) {
 		// A rate limit is a pause, not a failure: the job is re-queued for the
 		// reset time and everything stored so far stays stored.
 		if (err instanceof RateLimited) {
+			finished({ result: "rate_limited" });
 			await repo.setSourceStatus(sourceId, "healthy", null);
 			throw err;
 		}
+		finished({ result: "error" });
 		const status = err instanceof PermanentError ? err.status : "failing";
 		await repo.setSourceStatus(
 			sourceId,

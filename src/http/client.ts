@@ -1,6 +1,7 @@
 import { backoffMs } from "../core/backoff.js";
 import { VERSION } from "../index.js";
 import type { Logger } from "../log.js";
+import { countRequest } from "../obs/metrics.js";
 
 export const USER_AGENT = `mcp-integration-hub/${VERSION} (+https://github.com/dsourav155/mcp-integration-hub)`;
 
@@ -118,7 +119,9 @@ export function createHttpClient(deps: HttpClientDeps = {}): HttpRequest {
 			let res: HttpResponse;
 			try {
 				res = await once(url, options);
+				countRequest(url, res.status);
 			} catch (err) {
+				countRequest(url, "error");
 				// Network errors and timeouts are worth retrying; an oversized body isn't.
 				if (err instanceof PayloadTooLarge || last) throw err;
 				deps.logger?.warn(

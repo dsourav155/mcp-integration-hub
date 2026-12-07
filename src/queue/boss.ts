@@ -2,6 +2,7 @@ import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
 import { audit } from "../db/audit.js";
 import type { Queryable } from "../db/pool.js";
 import type { SourceKind } from "../db/repo.js";
+import { jobsTotal } from "../obs/metrics.js";
 import { traceJob } from "../obs/tracing.js";
 import {
 	deadLetterOf,
@@ -66,6 +67,22 @@ export function enqueue<Q extends QueueName>(
 	});
 }
 
+// Queue depth and dead letters for metrics. A dead letter is a job waiting
+// in the queue's dead-letter queue.
+export function queueStats(boss: PgBoss) {
+	return async () => {
+		const names = QUEUE_NAMES.flatMap((q) => [q, deadLetterOf(q)]);
+		const counts = new Map(
+			(await boss.getQueues(names)).map((q) => [q.name, q.queuedCount]),
+		);
+		return QUEUE_NAMES.map((queue) => ({
+			queue,
+			queued: counts.get(queue) ?? 0,
+			dead: counts.get(deadLetterOf(queue)) ?? 0,
+		}));
+	};
+}
+
 // Queues an on-demand sync of one source; `reason` says who asked.
 export function syncEnqueuer(
 	boss: PgBoss,
@@ -98,10 +115,13 @@ export function work<Q extends QueueName>(
 				async () => {
 					try {
 						await handler(job.data);
+						jobsTotal.inc({ queue, state: "completed" });
 					} catch (err) {
 						if (err instanceof PermanentError) {
+							jobsTotal.inc({ queue, state: "permanent" });
 							return { permanent: err.message };
 						}
+						jobsTotal.inc({ queue, state: "failed" });
 						throw err;
 					}
 				},

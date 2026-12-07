@@ -31,6 +31,7 @@ import {
 	completeGoogleConsent,
 	startGoogleConsent,
 } from "../oauth/google.js";
+import { httpServerDuration, registry } from "../obs/metrics.js";
 import { nameRequestSpan } from "../obs/tracing.js";
 import { publicRoute, registerAuth, requireScope } from "./auth.js";
 import { type RouteDeps, registerRoutes } from "./routes.js";
@@ -172,6 +173,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 			}),
 	});
 	app.addHook("onResponse", async (req, reply) => {
+		// The route pattern, never the URL: ids would make the label set unbounded.
+		httpServerDuration.observe(
+			{
+				route: req.routeOptions.url ?? "unmatched",
+				status: String(reply.statusCode),
+			},
+			reply.elapsedTime / 1000,
+		);
 		deps.logger?.info(
 			{
 				request_id: req.id,
@@ -307,6 +316,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 				deps.mcp,
 			);
 		}
+
+		// Counts across every workspace, so only an admin key may read them.
+		api.get(
+			"/metrics",
+			{
+				...requireScope("admin"),
+				schema: {
+					summary: "Prometheus metrics (text exposition format)",
+					response: { 200: z.string() },
+				},
+			},
+			async (_req, reply) =>
+				reply.type(registry.contentType).send(await registry.metrics()),
+		);
 
 		// Public: Google redirects the browser here; the single-use state is the guard.
 		api.get(

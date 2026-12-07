@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import { addKnownHosts, countRequest } from "../obs/metrics.js";
 import { type HttpResponse, PayloadTooLarge, USER_AGENT } from "./client.js";
 
 // Every outbound crawler request goes through here: the URL must be on the
@@ -185,6 +186,16 @@ export function createSafeFetch(deps: {
 	transport?: Transport;
 }) {
 	const transport = deps.transport ?? pinnedRequest;
+	// Allow-listed hosts are a fixed set, so they can be metric labels.
+	addKnownHosts(
+		deps.allowList.flatMap((e) => {
+			try {
+				return [new URL(e.url).hostname];
+			} catch {
+				return [];
+			}
+		}),
+	);
 	return async function safeFetch(
 		raw: string,
 		options: FetchOptions = {},
@@ -192,7 +203,14 @@ export function createSafeFetch(deps: {
 		let next = raw;
 		for (let hop = 0; ; hop++) {
 			const target = await assertSafeUrl(next, deps.allowList, deps.lookup);
-			const res = await transport(target.url, target, options);
+			let res: Awaited<ReturnType<typeof transport>>;
+			try {
+				res = await transport(target.url, target, options);
+			} catch (err) {
+				countRequest(target.url, "error");
+				throw err;
+			}
+			countRequest(target.url, res.status);
 			const location = REDIRECTS.has(res.status)
 				? res.headers.get("location")
 				: null;

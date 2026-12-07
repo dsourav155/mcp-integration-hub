@@ -54,3 +54,4 @@ tests/integration/p7-mcp-untrusted.test.ts
 tests/unit/p7-docs.test.ts
 tests/integration/p8-tracing.test.ts
 tests/unit/p8-tracing-config.test.ts
+tests/integration/p8-metrics.test.ts

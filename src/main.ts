@@ -9,8 +9,9 @@ import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { createHttpClient } from "./http/client.js";
 import { createLogger } from "./log.js";
+import { setQueueStats } from "./obs/metrics.js";
 import { stopTracing } from "./obs/tracing.js";
-import { createBoss, syncEnqueuer } from "./queue/boss.js";
+import { createBoss, queueStats, syncEnqueuer } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
 // Starts the roles in HUB_ROLES in one process. api and mcp share one HTTP
@@ -28,6 +29,7 @@ export async function start(
 		logger.error({ error: err.name }, "queue error"),
 	);
 	await boss.start();
+	setQueueStats(queueStats(boss));
 
 	const cipher = createCipher(config.secrets.encryptionKeys());
 	const stops: (() => Promise<void>)[] = [];
