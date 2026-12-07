@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { authenticate } from "../api/keys.js";
 import { loadConfig } from "../config.js";
 import { createPool } from "../db/pool.js";
+import { createBoss, ensureQueues, syncEnqueuer } from "../queue/boss.js";
 import { createMcpServer } from "./server.js";
 
 const INVALID_KEY =
@@ -13,7 +14,11 @@ const INVALID_KEY =
 // workspace and scopes. Refuses (throws) without a valid key.
 export async function openMcpSession(
 	env: Record<string, string | undefined>,
-): Promise<{ server: McpServer; close: () => Promise<void> }> {
+): Promise<{
+	server: McpServer;
+	queueOpen: boolean;
+	close: () => Promise<void>;
+}> {
 	const config = loadConfig(env);
 	const key = config.secrets.mcpKey();
 	const pool = createPool(config.secrets.databaseUrl());
@@ -22,14 +27,41 @@ export async function openMcpSession(
 		await pool.end();
 		throw new Error(INVALID_KEY);
 	}
-	const server = createMcpServer({ pool, identity });
+	// Only a key that may queue syncs needs a queue connection.
+	const boss = identity.scopes.includes("sync")
+		? createBoss(config.secrets.databaseUrl(), () => {}, { sendOnly: true })
+		: undefined;
+	if (boss) {
+		try {
+			await boss.start();
+			await ensureQueues(boss);
+		} catch (err) {
+			await boss.stop({ graceful: false }).catch(() => {});
+			await pool.end();
+			throw err;
+		}
+	}
+	const server = createMcpServer({
+		pool,
+		identity,
+		enqueueSync: boss ? syncEnqueuer(boss, "mcp") : undefined,
+		// The name and driver code only: messages can quote stored values.
+		onError: (err) => {
+			const e = err as { name?: string; code?: string };
+			process.stderr.write(
+				`mcp-integration-hub: tool failed: ${e.name ?? "Error"}${e.code ? ` (${e.code})` : ""}\n`,
+			);
+		},
+	});
 	// Idempotent: closing the server fires onclose, which may call this again.
 	let closing: Promise<void> | undefined;
 	return {
 		server,
+		queueOpen: boss !== undefined,
 		close: () => {
 			closing ??= (async () => {
 				await server.close();
+				await boss?.stop({ graceful: true });
 				await pool.end();
 			})();
 			return closing;

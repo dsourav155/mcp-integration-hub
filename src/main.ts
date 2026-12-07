@@ -9,7 +9,7 @@ import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
 import { createHttpClient } from "./http/client.js";
 import { createLogger } from "./log.js";
-import { createBoss, enqueue } from "./queue/boss.js";
+import { createBoss, syncEnqueuer } from "./queue/boss.js";
 import { startWorker } from "./worker.js";
 
 // Starts the roles in HUB_ROLES in one process. The mcp role is accepted
@@ -62,13 +62,7 @@ export async function start(
 			)
 				.update("hub pagination cursor v1")
 				.digest(),
-			enqueueSync: (source) =>
-				source.kind === "crawl"
-					? enqueue(boss, "sync.crawl", { sourceId: source.id })
-					: enqueue(boss, `sync.${source.kind}`, {
-							sourceId: source.id,
-							reason: "api",
-						}),
+			enqueueSync: syncEnqueuer(boss, "api"),
 			request: createHttpClient({ logger }),
 			logger,
 		});

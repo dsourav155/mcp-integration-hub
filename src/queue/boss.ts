@@ -1,6 +1,7 @@
 import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
 import { audit } from "../db/audit.js";
 import type { Queryable } from "../db/pool.js";
+import type { SourceKind } from "../db/repo.js";
 import {
 	deadLetterOf,
 	EVENT_QUEUE,
@@ -13,11 +14,18 @@ import {
 	singletonKeyOf,
 } from "./jobs.js";
 
+// sendOnly is for processes that only queue jobs (the MCP server): no
+// maintenance or cron runs there, the worker process does that.
 export function createBoss(
 	databaseUrl: string,
 	onError: (err: Error) => void = () => {},
+	options: { sendOnly?: boolean } = {},
 ): PgBoss {
-	const boss = new PgBoss({ connectionString: databaseUrl, schema: "pgboss" });
+	const boss = new PgBoss({
+		connectionString: databaseUrl,
+		schema: "pgboss",
+		...(options.sendOnly ? { supervise: false, schedule: false } : {}),
+	});
 	// pg-boss reports background failures as events; an unhandled 'error'
 	// event would crash the process.
 	boss.on("error", onError);
@@ -55,6 +63,17 @@ export function enqueue<Q extends QueueName>(
 		singletonKey: singletonKeyOf(data),
 		startAfter: options.startAfter,
 	});
+}
+
+// Queues an on-demand sync of one source; `reason` says who asked.
+export function syncEnqueuer(
+	boss: PgBoss,
+	reason: string,
+): (source: { id: string; kind: SourceKind }) => Promise<string | null> {
+	return (source) =>
+		source.kind === "crawl"
+			? enqueue(boss, "sync.crawl", { sourceId: source.id })
+			: enqueue(boss, `sync.${source.kind}`, { sourceId: source.id, reason });
 }
 
 export function work<Q extends QueueName>(

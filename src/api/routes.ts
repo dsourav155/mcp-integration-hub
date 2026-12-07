@@ -4,10 +4,10 @@ import type pg from "pg";
 import { z } from "zod";
 import type { Cipher } from "../core/crypto.js";
 import { ApiError } from "../core/errors.js";
-import { audit } from "../db/audit.js";
-import { forWorkspace, type SourceKind } from "../db/repo.js";
+import { forWorkspace } from "../db/repo.js";
 import type { HttpRequest } from "../http/client.js";
 import { removeSource } from "../sources/remove.js";
+import { type EnqueueSync, requestSync } from "../sources/request-sync.js";
 import { requireScope } from "./auth.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { envelope, timestamp } from "./schemas.js";
@@ -19,10 +19,7 @@ export interface RouteDeps {
 	request: HttpRequest;
 	cursorSecret: Buffer;
 	/** Queues a sync for the source; undefined when this process can't. */
-	enqueueSync?: (source: {
-		id: string;
-		kind: SourceKind;
-	}) => Promise<string | null>;
+	enqueueSync?: EnqueueSync;
 }
 
 const id = z.string().min(1).max(64);
@@ -112,32 +109,12 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 			},
 		},
 		async (req, reply) => {
-			if (!deps.enqueueSync) {
-				throw new ApiError("UNAVAILABLE", "syncs can't be queued right now");
-			}
-			const source = await repo(req).getSource(req.params.id);
-			if (!source) throw notFound();
-			const requested = (result: string) =>
-				audit(deps.pool, {
-					workspaceId: req.auth?.workspaceId,
-					actor: req.auth?.prefix ?? "unknown",
-					action: "sync.requested",
-					target: source.id,
-					result,
-					requestId: req.id,
-				});
-			if (source.status === "needs_reconnect") {
-				await requested("refused");
-				throw new ApiError(
-					"CONFLICT",
-					"the source needs to be reconnected first",
-				);
-			}
-			const jobId = await deps.enqueueSync({
-				id: source.id,
-				kind: source.kind,
+			const { jobId } = await requestSync(deps, {
+				workspaceId: req.auth?.workspaceId as string,
+				sourceId: req.params.id,
+				actor: req.auth?.prefix ?? "unknown",
+				requestId: req.id,
 			});
-			await requested("ok");
 			return reply.envelope({ job_id: jobId }, 202);
 		},
 	);

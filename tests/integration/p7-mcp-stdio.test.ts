@@ -136,6 +136,39 @@ describe("p7 MCP server over stdio with list_sources", () => {
 		}
 	});
 
+	it("with a sync key, sync_now puts a real job on the queue", async () => {
+		const { key } = await createKey(db.pool, "ws_a", ["read", "sync"]);
+		const { client, close } = await connect(key);
+		try {
+			const result = await client.callTool({
+				name: "sync_now",
+				arguments: { source_id: "src_a" },
+			});
+			expect(result.isError).toBeFalsy();
+			const body = json(result);
+			expect(body).toMatchObject({ queued: true });
+			const { rows } = await db.pool.query(
+				"SELECT name, data FROM pgboss.job WHERE id = $1",
+				[body.job_id],
+			);
+			expect(rows).toEqual([
+				{ name: "sync.github", data: { sourceId: "src_a", reason: "mcp" } },
+			]);
+		} finally {
+			await close();
+		}
+	});
+
+	it("a read-only key opens no queue connection", async () => {
+		const { key } = await createKey(db.pool, "ws_a", ["read"]);
+		const session = await openMcpSession(env(key));
+		try {
+			expect(session.queueOpen).toBe(false);
+		} finally {
+			await session.close();
+		}
+	});
+
 	it("keeps the key out of the config's printable form", () => {
 		const config = loadConfig(env(`hub_AAAAAAAA_${"b".repeat(32)}`));
 		expect(JSON.stringify(config)).not.toContain("b".repeat(32));

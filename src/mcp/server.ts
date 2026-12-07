@@ -7,6 +7,7 @@ import {
 	type CallToolResult,
 	McpError,
 	ErrorCode as McpErrorCode,
+	type ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 import type pg from "pg";
 import { z } from "zod";
@@ -15,6 +16,7 @@ import { itemView, sourceView } from "../api/views.js";
 import { ApiError, type ErrorCode } from "../core/errors.js";
 import { forWorkspace } from "../db/repo.js";
 import { VERSION } from "../index.js";
+import { type EnqueueSync, requestSync } from "../sources/request-sync.js";
 
 /** get_item returns at most this many bytes of an item's body. */
 export const BODY_CAP_BYTES = 8 * 1024;
@@ -27,16 +29,14 @@ const json = (value: unknown): CallToolResult => ({
 export const toolError = (
 	code: ErrorCode,
 	message: string,
-	details?: { path: string; message: string }[],
+	extra: {
+		details?: { path: string; message: string }[];
+		retry_after_seconds?: number;
+	} = {},
 ): CallToolResult => ({
 	isError: true,
 	content: [
-		{
-			type: "text",
-			text: JSON.stringify(
-				details ? { code, message, details } : { code, message },
-			),
-		},
+		{ type: "text", text: JSON.stringify({ code, message, ...extra }) },
 	],
 });
 
@@ -53,6 +53,11 @@ export function capUtf8(
 	return { text: bytes.subarray(0, end).toString("utf8"), truncated: true };
 }
 
+/** sync_now accepts one request per source in this many seconds. */
+export const SYNC_INTERVAL_SECONDS = 5 * 60;
+
+const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+
 type Shape = z.ZodRawShape;
 
 interface Tool {
@@ -67,6 +72,8 @@ interface Tool {
 export function createMcpServer(deps: {
 	pool: pg.Pool;
 	identity: ApiKeyIdentity;
+	/** Queues a sync; undefined when this process can't. */
+	enqueueSync?: EnqueueSync;
 	onError?: (err: unknown) => void;
 }): McpServer {
 	const { identity } = deps;
@@ -86,7 +93,13 @@ export function createMcpServer(deps: {
 	// handler below so errors come back as the hub's {code, message}.
 	function tool<S extends Shape>(
 		name: string,
-		config: { title: string; description: string; scope: Scope; input: S },
+		config: {
+			title: string;
+			description: string;
+			scope: Scope;
+			input: S;
+			annotations?: ToolAnnotations;
+		},
 		run: (args: z.infer<z.ZodObject<S>>) => Promise<unknown>,
 	): void {
 		server.registerTool(
@@ -95,7 +108,7 @@ export function createMcpServer(deps: {
 				title: config.title,
 				description: config.description,
 				inputSchema: config.input as Shape,
-				annotations: { readOnlyHint: true, openWorldHint: false },
+				annotations: config.annotations ?? READ_ONLY,
 			},
 			// Never called: the handler below answers every tools/call.
 			unused,
@@ -210,6 +223,33 @@ export function createMcpServer(deps: {
 		},
 	);
 
+	tool(
+		"sync_now",
+		{
+			title: "Sync a source now",
+			description: `Queue a fresh sync of one source (ids from list_sources). Allowed once per source every ${SYNC_INTERVAL_SECONDS / 60} minutes; new data appears in search after the sync runs.`,
+			scope: "sync",
+			input: {
+				source_id: z.string().min(1).max(64).describe("A source id"),
+			},
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: true,
+			},
+		},
+		async ({ source_id }) => {
+			const { jobId } = await requestSync(deps, {
+				workspaceId: identity.workspaceId,
+				sourceId: source_id,
+				actor: identity.prefix,
+				minIntervalSeconds: SYNC_INTERVAL_SECONDS,
+			});
+			return { queued: true, job_id: jobId };
+		},
+	);
+
 	// Installed after the tools: registering them declares the capability.
 	server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
 		const name = request.params.name;
@@ -225,19 +265,25 @@ export function createMcpServer(deps: {
 		}
 		const parsed = found.input.safeParse(request.params.arguments ?? {});
 		if (!parsed.success) {
-			return toolError(
-				"VALIDATION_ERROR",
-				"invalid input",
-				parsed.error.issues.map((i) => ({
+			return toolError("VALIDATION_ERROR", "invalid input", {
+				details: parsed.error.issues.map((i) => ({
 					path: i.path.join("."),
 					message: i.message,
 				})),
-			);
+			});
 		}
 		try {
 			return json(await found.run(parsed.data as never));
 		} catch (err) {
-			if (err instanceof ApiError) return toolError(err.code, err.message);
+			if (err instanceof ApiError) {
+				return toolError(
+					err.code,
+					err.message,
+					err.retryAfterSeconds === undefined
+						? {}
+						: { retry_after_seconds: err.retryAfterSeconds },
+				);
+			}
 			deps.onError?.(err);
 			return toolError("INTERNAL_ERROR", "internal error");
 		}
