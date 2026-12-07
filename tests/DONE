@@ -57,3 +57,4 @@ tests/unit/p8-tracing-config.test.ts
 tests/integration/p8-metrics.test.ts
 tests/integration/p8-health.test.ts
 tests/integration/p8-pool-resilience.test.ts
+tests/integration/p8-worker-crash.test.ts

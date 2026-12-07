@@ -26,6 +26,10 @@ export function createBoss(
 	const boss = new PgBoss({
 		connectionString: databaseUrl,
 		schema: "pgboss",
+		// How often the supervisor retries jobs whose heartbeats stopped
+		// (default 60 s); one cheap query per pass.
+		superviseIntervalSeconds: 15,
+		monitorIntervalSeconds: 15,
 		...(options.sendOnly ? { supervise: false, schedule: false } : {}),
 	});
 	// pg-boss reports background failures as events; an unhandled 'error'

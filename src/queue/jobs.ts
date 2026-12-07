@@ -20,7 +20,15 @@ export interface JobPayloads {
 
 export type QueueName = keyof JobPayloads;
 
-const SYNC = { retryLimit: 5, retryDelay: 10, retryBackoff: true } as const;
+// A running sync sends a heartbeat every 15 s. If its worker dies (kill -9,
+// out of memory, a host restart) the heartbeats stop and the job is retried
+// within about a minute, instead of staying locked until it expires.
+const SYNC = {
+	retryLimit: 5,
+	retryDelay: 10,
+	retryBackoff: true,
+	heartbeatSeconds: 30,
+} as const;
 
 // Delays are in seconds. Payloads hold ids only, so a dead-lettered job
 // never carries tokens or item content.
