@@ -8,6 +8,7 @@ import { migrate } from "../../src/db/migrate.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { openMcpSession } from "../../src/mcp/stdio.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
+import { toolJson } from "../helpers/mcp.js";
 
 const KEY = randomBytes(32);
 
@@ -35,11 +36,7 @@ describe("p7 MCP server over stdio with list_sources", () => {
 		};
 	}
 
-	const json = (result: unknown) =>
-		JSON.parse(
-			(result as { content: { type: string; text: string }[] }).content[0]
-				?.text ?? "null",
-		);
+	const json = (result: unknown) => toolJson(result);
 
 	beforeAll(async () => {
 		db = await createTestDb("mcpstdio");

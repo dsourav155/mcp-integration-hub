@@ -17,6 +17,7 @@ import { loadConfig } from "../../src/config.js";
 import { createCipher } from "../../src/core/crypto.js";
 import { migrate } from "../../src/db/migrate.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
+import { toolJson } from "../helpers/mcp.js";
 
 const cipher = createCipher([{ kid: "k1", key: randomBytes(32) }]);
 const ALLOWED = "https://inspector.example.test";
@@ -181,10 +182,8 @@ describe("p7 MCP over Streamable HTTP with API key auth", () => {
 				name: "list_sources",
 				arguments: {},
 			});
-			const text = (sources.content as { text: string }[])[0]?.text ?? "";
-			expect(JSON.parse(text).map((s: { id: string }) => s.id)).toEqual([
-				"src_a",
-			]);
+			const list = toolJson(sources) as { id: string }[];
+			expect(list.map((s) => s.id)).toEqual(["src_a"]);
 			const sync = await client.callTool({
 				name: "sync_now",
 				arguments: { source_id: "src_a" },

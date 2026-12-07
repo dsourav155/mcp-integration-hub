@@ -5,6 +5,7 @@ import type { Scope } from "../../src/api/keys.js";
 import { migrate } from "../../src/db/migrate.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
+import { toolJson } from "../helpers/mcp.js";
 
 type ToolResult = {
 	isError?: boolean;
@@ -56,7 +57,7 @@ describe("p7 rate-limited sync_now MCP tool", () => {
 			})) as ToolResult;
 			return {
 				isError: result.isError === true,
-				body: JSON.parse(result.content[0]?.text ?? "null"),
+				body: toolJson(result),
 			};
 		};
 		return { client, call, close: () => client.close() };

@@ -6,6 +6,7 @@ import { upsertItems } from "../../src/db/items.js";
 import { migrate } from "../../src/db/migrate.js";
 import { createMcpServer } from "../../src/mcp/server.js";
 import { createTestDb, type TestDb } from "../helpers/db.js";
+import { toolJson } from "../helpers/mcp.js";
 
 // 3 bytes per "€", so a 9,000-character body is 27,000 bytes.
 const LONG_BODY = "€".repeat(9000);
@@ -39,7 +40,7 @@ describe("p7 search, get and recent-changes MCP tools", () => {
 			})) as ToolResult;
 			return {
 				isError: result.isError === true,
-				body: JSON.parse(result.content[0]?.text ?? "null"),
+				body: toolJson(result),
 			};
 		};
 		return { client, call, close: () => client.close() };

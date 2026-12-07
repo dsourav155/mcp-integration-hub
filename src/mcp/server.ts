@@ -17,13 +17,10 @@ import { ApiError, type ErrorCode } from "../core/errors.js";
 import { forWorkspace } from "../db/repo.js";
 import { VERSION } from "../index.js";
 import { type EnqueueSync, requestSync } from "../sources/request-sync.js";
+import { wrapUntrusted } from "./untrusted.js";
 
 /** get_item returns at most this many bytes of an item's body. */
 export const BODY_CAP_BYTES = 8 * 1024;
-
-const json = (value: unknown): CallToolResult => ({
-	content: [{ type: "text", text: JSON.stringify(value) }],
-});
 
 // Tool errors carry the same code and message as the REST envelope.
 export const toolError = (
@@ -60,10 +57,16 @@ const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 
 type Shape = z.ZodRawShape;
 
+/** What a tool returns, and where its content came from (the wrapper's label). */
+interface ToolOutput {
+	source: string;
+	data: unknown;
+}
+
 interface Tool {
 	scope: Scope;
 	input: z.ZodObject<Shape>;
-	run: (args: never) => Promise<unknown>;
+	run: (args: never) => Promise<ToolOutput>;
 }
 
 // An MCP server acting as one API key: its workspace and scopes are fixed
@@ -100,7 +103,7 @@ export function createMcpServer(deps: {
 			input: S;
 			annotations?: ToolAnnotations;
 		},
-		run: (args: z.infer<z.ZodObject<S>>) => Promise<unknown>,
+		run: (args: z.infer<z.ZodObject<S>>) => Promise<ToolOutput>,
 	): void {
 		server.registerTool(
 			name,
@@ -129,7 +132,10 @@ export function createMcpServer(deps: {
 			scope: "read",
 			input: {},
 		},
-		async () => (await repo.listSourceSummaries()).map(sourceView),
+		async () => ({
+			source: "hub",
+			data: (await repo.listSourceSummaries()).map(sourceView),
+		}),
 	);
 
 	tool(
@@ -153,12 +159,15 @@ export function createMcpServer(deps: {
 		async ({ query, limit }) => {
 			const results = await repo.searchItems(query, limit);
 			return {
-				results: results.map((r) => ({
-					id: r.id,
-					title: r.title,
-					url: r.url,
-					snippet: r.snippet,
-				})),
+				source: "items",
+				data: {
+					results: results.map((r) => ({
+						id: r.id,
+						title: r.title,
+						url: r.url,
+						snippet: r.snippet,
+					})),
+				},
 			};
 		},
 	);
@@ -176,10 +185,15 @@ export function createMcpServer(deps: {
 			if (!item) throw new ApiError("NOT_FOUND", "not found");
 			const { body, ...rest } = itemView(item);
 			const capped = body === null ? null : capUtf8(body, BODY_CAP_BYTES);
+			// Labelled with the kind of source the content came from.
+			const source = await repo.getSource(item.sourceId);
 			return {
-				...rest,
-				body: capped?.text ?? null,
-				body_truncated: capped?.truncated ?? false,
+				source: source?.kind ?? "items",
+				data: {
+					...rest,
+					body: capped?.text ?? null,
+					body_truncated: capped?.truncated ?? false,
+				},
 			};
 		},
 	);
@@ -212,13 +226,16 @@ export function createMcpServer(deps: {
 				newestFirst: true,
 			});
 			return {
-				changes: page.changes.map((c) => ({
-					item_id: c.itemId,
-					title: c.title,
-					change: c.change,
-					at: c.at.toISOString(),
-				})),
-				more: page.more,
+				source: "items",
+				data: {
+					changes: page.changes.map((c) => ({
+						item_id: c.itemId,
+						title: c.title,
+						change: c.change,
+						at: c.at.toISOString(),
+					})),
+					more: page.more,
+				},
 			};
 		},
 	);
@@ -246,7 +263,7 @@ export function createMcpServer(deps: {
 				actor: identity.prefix,
 				minIntervalSeconds: SYNC_INTERVAL_SECONDS,
 			});
-			return { queued: true, job_id: jobId };
+			return { source: "hub", data: { queued: true, job_id: jobId } };
 		},
 	);
 
@@ -273,7 +290,11 @@ export function createMcpServer(deps: {
 			});
 		}
 		try {
-			return json(await found.run(parsed.data as never));
+			const out = await found.run(parsed.data as never);
+			// Everything a tool returns is marked as untrusted data.
+			return {
+				content: [{ type: "text", text: wrapUntrusted(out.data, out.source) }],
+			};
 		} catch (err) {
 			if (err instanceof ApiError) {
 				return toolError(
