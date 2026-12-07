@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { audit } from "./audit.js";
 import type { SourceKind } from "./repo.js";
 
 export interface Purged {
@@ -15,6 +16,7 @@ export async function purgeSource(
 	pool: pg.Pool,
 	workspaceId: string,
 	sourceId: string,
+	by: { actor: string; requestId?: string } = { actor: "owner" },
 ): Promise<Purged | null> {
 	const tx = await pool.connect();
 	try {
@@ -42,10 +44,14 @@ export async function purgeSource(
 			workspaceId,
 			sourceId,
 		]);
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.deleted', $2, 'ok')",
-			[workspaceId, sourceId],
-		);
+		await audit(tx, {
+			workspaceId,
+			actor: by.actor,
+			action: "source.deleted",
+			target: sourceId,
+			result: "ok",
+			requestId: by.requestId,
+		});
 		await tx.query("COMMIT");
 		return purged;
 	} catch (err) {

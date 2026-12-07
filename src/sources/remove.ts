@@ -13,6 +13,7 @@ export async function removeSource(
 	deps: { pool: pg.Pool; cipher: Cipher; request: HttpRequest },
 	workspaceId: string,
 	sourceId: string,
+	by?: { actor: string; requestId?: string },
 ): Promise<(Purged & { googleRevoked?: boolean }) | null> {
 	const stored = await loadCredential(
 		deps.pool,
@@ -20,7 +21,7 @@ export async function removeSource(
 		workspaceId,
 		sourceId,
 	).catch(() => null);
-	const purged = await purgeSource(deps.pool, workspaceId, sourceId);
+	const purged = await purgeSource(deps.pool, workspaceId, sourceId, by);
 	if (!purged) return null;
 	if (purged.kind !== "gcal") return purged;
 	const googleRevoked =

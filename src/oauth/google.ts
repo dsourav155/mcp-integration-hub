@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { SyncContext } from "../connectors/types.js";
 import type { Cipher, EncryptedRecord } from "../core/crypto.js";
 import { newId } from "../core/ids.js";
+import { audit } from "../db/audit.js";
 import { saveCredential } from "../db/credentials.js";
 import type { Queryable } from "../db/pool.js";
 import type { HttpRequest } from "../http/client.js";
@@ -210,10 +211,13 @@ export async function completeGoogleConsent(
 				).toISOString(),
 			}),
 		);
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.connected', $2, 'ok')",
-			[row.workspace_id, sourceId],
-		);
+		await audit(tx, {
+			workspaceId: row.workspace_id,
+			actor: "owner",
+			action: "source.connected",
+			target: sourceId,
+			result: "ok",
+		});
 		await tx.query("COMMIT");
 		return { ok: true, sourceId };
 	} catch (err) {

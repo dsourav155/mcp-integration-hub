@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { type Cipher, DecryptError } from "../core/crypto.js";
+import { audit } from "../db/audit.js";
 import { loadCredential, saveCredential } from "../db/credentials.js";
 import { type UpsertResult, upsertItems } from "../db/items.js";
 import { forWorkspace } from "../db/repo.js";
@@ -124,10 +125,13 @@ export async function runSync<Cursor>(options: {
 		);
 		// Audited when the source first needs the owner, not on every retry.
 		if (status === "needs_reconnect" && source.status !== "needs_reconnect") {
-			await pool.query(
-				"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'system', 'source.needs_reconnect', $2, 'error')",
-				[workspaceId, sourceId],
-			);
+			await audit(pool, {
+				workspaceId,
+				actor: "system",
+				action: "source.needs_reconnect",
+				target: sourceId,
+				result: "error",
+			});
 		}
 		throw err;
 	}

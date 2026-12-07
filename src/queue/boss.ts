@@ -1,4 +1,5 @@
 import { PgBoss, type QueueOptions, type WorkOptions } from "pg-boss";
+import { audit } from "../db/audit.js";
 import type { Queryable } from "../db/pool.js";
 import {
 	deadLetterOf,
@@ -108,10 +109,12 @@ export async function replayDead(
 ): Promise<boolean> {
 	for (const name of QUEUE_NAMES) {
 		if ((await boss.redrive(deadLetterOf(name), { ids: [id] })) === 1) {
-			await db.query(
-				"INSERT INTO audit_log (actor, action, target, result) VALUES ('owner', 'dead.replayed', $1, 'ok')",
-				[id],
-			);
+			await audit(db, {
+				actor: "owner",
+				action: "dead.replayed",
+				target: id,
+				result: "ok",
+			});
 			return true;
 		}
 	}

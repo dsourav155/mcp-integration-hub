@@ -11,6 +11,7 @@ import type { Cipher } from "../core/crypto.js";
 import { failure, ok } from "../core/envelope.js";
 import { ApiError, ERROR_STATUS, type ErrorCode } from "../core/errors.js";
 import { newId } from "../core/ids.js";
+import { audit } from "../db/audit.js";
 import { createHttpClient, type HttpRequest } from "../http/client.js";
 import type { Logger } from "../log.js";
 import {
@@ -171,11 +172,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 	});
 
 	const authFailed = async (req: FastifyRequest, target: string) => {
-		await deps.pool.query(
-			`INSERT INTO audit_log (actor, action, target, result, request_id)
-			 VALUES ('anonymous', 'auth.failed', $1, 'denied', $2)`,
-			[target, req.id],
-		);
+		await audit(deps.pool, {
+			actor: "anonymous",
+			action: "auth.failed",
+			target,
+			result: "denied",
+			requestId: req.id,
+		});
 		deps.logger?.warn({ request_id: req.id, target }, "authentication failed");
 	};
 

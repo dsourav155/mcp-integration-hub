@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type pg from "pg";
 import { ApiError } from "../core/errors.js";
+import { audit } from "../db/audit.js";
 import type { Logger } from "../log.js";
 import { type ApiKeyIdentity, authenticate, type Scope } from "./keys.js";
 
@@ -75,11 +76,14 @@ export function registerAuth(
 		workspaceId: string | null,
 		result: "denied" | "forbidden",
 	) => {
-		await deps.pool.query(
-			`INSERT INTO audit_log (workspace_id, actor, action, target, result, request_id)
-			 VALUES ($1, $2, 'auth.failed', $3, $4, $5)`,
-			[workspaceId, actor, req.routeOptions.url, result, req.id],
-		);
+		await audit(deps.pool, {
+			workspaceId,
+			actor,
+			action: "auth.failed",
+			target: req.routeOptions.url,
+			result,
+			requestId: req.id,
+		});
 		deps.logger?.warn(
 			{ request_id: req.id, actor, route: req.routeOptions.url, result },
 			"authentication failed",

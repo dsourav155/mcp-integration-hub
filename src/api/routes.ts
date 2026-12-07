@@ -3,6 +3,7 @@ import type pg from "pg";
 import { z } from "zod";
 import type { Cipher } from "../core/crypto.js";
 import { ApiError, parse } from "../core/errors.js";
+import { audit } from "../db/audit.js";
 import { forWorkspace, type SourceKind } from "../db/repo.js";
 import type { HttpRequest } from "../http/client.js";
 import { removeSource } from "../sources/remove.js";
@@ -67,13 +68,24 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 		}
 		const source = await repo(req).getSource(sourceId);
 		if (!source) throw notFound();
+		const requested = (result: string) =>
+			audit(deps.pool, {
+				workspaceId: req.auth?.workspaceId,
+				actor: req.auth?.prefix ?? "unknown",
+				action: "sync.requested",
+				target: source.id,
+				result,
+				requestId: req.id,
+			});
 		if (source.status === "needs_reconnect") {
+			await requested("refused");
 			throw new ApiError(
 				"CONFLICT",
 				"the source needs to be reconnected first",
 			);
 		}
 		const jobId = await deps.enqueueSync({ id: source.id, kind: source.kind });
+		await requested("ok");
 		return reply.envelope({ job_id: jobId }, 202);
 	});
 
@@ -83,6 +95,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 			deps,
 			req.auth?.workspaceId as string,
 			sourceId,
+			{ actor: req.auth?.prefix ?? "unknown", requestId: req.id },
 		);
 		if (!removed) throw notFound();
 		return reply.envelope({

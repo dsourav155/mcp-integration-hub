@@ -1,5 +1,6 @@
 import type pg from "pg";
 import type { Cipher, EncryptedRecord } from "../core/crypto.js";
+import { audit } from "./audit.js";
 import type { Queryable } from "./pool.js";
 
 // The source id is the AAD, so a ciphertext copied onto another source
@@ -64,10 +65,12 @@ export async function rotateCredentials(
 				[row.source_id, rec.kid, rec.nonce, rec.ciphertext, rec.tag],
 			);
 		}
-		await tx.query(
-			"INSERT INTO audit_log (actor, action, target, result) VALUES ('owner', 'credentials.rotated', $1, $2)",
-			[cipher.activeKid, `ok: ${rows.length}`],
-		);
+		await audit(tx, {
+			actor: "owner",
+			action: "credentials.rotated",
+			target: cipher.activeKid,
+			result: `ok: ${rows.length}`,
+		});
 		await tx.query("COMMIT");
 		return rows.length;
 	} catch (err) {

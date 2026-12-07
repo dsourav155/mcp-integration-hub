@@ -43,3 +43,4 @@ tests/integration/p6-api-keys.test.ts
 tests/integration/p6-auth.test.ts
 tests/integration/p6-routes.test.ts
 tests/integration/p6-limits.test.ts
+tests/integration/p6-audit.test.ts

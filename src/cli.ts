@@ -16,6 +16,7 @@ import { runSync, safeErrorMessage } from "./connectors/run.js";
 import { createCipher } from "./core/crypto.js";
 import { newId } from "./core/ids.js";
 import { readSecret } from "./core/prompt.js";
+import { audit } from "./db/audit.js";
 import { rotateCredentials, saveCredential } from "./db/credentials.js";
 import { createPool } from "./db/pool.js";
 import { forWorkspace } from "./db/repo.js";
@@ -238,10 +239,13 @@ async function addGithubSource(
 			repos,
 		});
 		await saveCredential(tx, cipher, workspace, id, token);
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.connected', $2, 'ok')",
-			[workspace, id],
-		);
+		await audit(tx, {
+			workspaceId: workspace,
+			actor: "owner",
+			action: "source.connected",
+			target: id,
+			result: "ok",
+		});
 		await tx.query("COMMIT");
 		print(`added source ${id} (github: ${repos.join(", ")})`);
 		return 0;
@@ -394,10 +398,13 @@ async function addCrawlSource(
 	try {
 		await tx.query("BEGIN");
 		const id = await forWorkspace(tx, workspace).createSource("crawl", {});
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'source.connected', $2, 'ok')",
-			[workspace, id],
-		);
+		await audit(tx, {
+			workspaceId: workspace,
+			actor: "owner",
+			action: "source.connected",
+			target: id,
+			result: "ok",
+		});
 		await tx.query("COMMIT");
 		print(`added source ${id} (crawl)`);
 		return 0;
@@ -474,10 +481,13 @@ async function createApiKey(
 	try {
 		await tx.query("BEGIN");
 		const { key, prefix } = await createKey(tx, workspace, scopes);
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'key.created', $2, 'ok')",
-			[workspace, prefix],
-		);
+		await audit(tx, {
+			workspaceId: workspace,
+			actor: "owner",
+			action: "key.created",
+			target: prefix,
+			result: "ok",
+		});
 		await tx.query("COMMIT");
 		print(`created key ${prefix} (${scopes.join(",")}) for ${workspace}`);
 		print(key);
@@ -536,10 +546,13 @@ async function revokeApiKey(
 			print(`no active key with prefix ${prefix}`);
 			return 1;
 		}
-		await tx.query(
-			"INSERT INTO audit_log (workspace_id, actor, action, target, result) VALUES ($1, 'owner', 'key.revoked', $2, 'ok')",
-			[revoked.workspaceId, prefix],
-		);
+		await audit(tx, {
+			workspaceId: revoked.workspaceId,
+			actor: "owner",
+			action: "key.revoked",
+			target: prefix,
+			result: "ok",
+		});
 		await tx.query("COMMIT");
 		print(`revoked key ${prefix}`);
 		return 0;
