@@ -111,3 +111,39 @@ differ. The gap between prediction and result is where the learning is.
   - After that the next sync gets `invalid_grant`. The source moves to `needs_reconnect`, one `source.needs_reconnect` audit row is written, and the job stops without retrying.
   - Fix: run `connect google` again. The source row is reused, keyed by workspace, kind and account, so stored items and history are kept.
   - Publishing the app (or verification) would remove the limit. Not needed for a personal hub.
+
+### 2026-12-07 · First live crawl
+
+- **Question:** does the crawler work against real public feeds, how much does a run cost, and how often does "nothing changed" come back as a cheap 304?
+- **Setup:**
+  - Local compose. `config/crawl-allowlist.json`: 20 public tech feeds, plus one page (GitHub Status), reviewed and approved by me.
+  - Before choosing, each candidate was probed:
+    - redirects followed to the final host (`github.blog/feed/` → `blog.github.com/feed/`, `docker.com/blog/feed/` → `www.docker.com/feed/`);
+    - robots.txt checked for our User-Agent (all allowed, no Crawl-delay above 1 s);
+    - parsed with the extractor.
+  - Dropped: danluu.com (feed over the 2 MB cap) and deno.com (to stay at 20).
+  - Source added with `cli source add crawl`. Two syncs in one process with every request recorded, then a third with `cli sync`.
+- **Prediction** (written before running, by the agent):
+  - Run 1: about 1,439 items (the sum of the probe counts), under 10 s, 0 failures.
+  - Run 2: 0 changes, 14–16 of 20 answering 304 (16 send ETag or Last-Modified), and the GitHub Status page possibly "changed" because of live timestamps.
+- **Result:**
+
+  | Run                  | Created | Time  | Requests                      | Page answers      | Downloaded | Outcomes     |
+  | -------------------- | ------- | ----- | ----------------------------- | ----------------- | ---------- | ------------ |
+  | 1                    | 1,439   | 7.2 s | 39 (19 robots.txt + 20 pages) | 20 × 200          | 4.9 MB     | 20 stored    |
+  | 2                    | 0       | 1.3 s | 20 (robots.txt cached)        | 15 × 304, 5 × 200 | 1.5 MB     | 20 unchanged |
+  | 3 (CLI, new process) | 0       | 2.2 s | robots.txt fetched again      |                   |            |              |
+  - Source `healthy`, 0 failures, 20 `crawl_pages` rows.
+  - 1,438 posts, all with a link and a date; 1 page. The longest bodies are capped at exactly 20,480 characters.
+  - The smallest gap between two requests to the same host was 999 ms (see below).
+- **Why they differ:**
+  - Run 1 matched the prediction exactly, because the probe had just counted the same feeds.
+  - Run 2: 15 of the 16 URLs that have validators answered 304. nodejs.org, go.dev, blog.github.com and blog.cloudflare.com send no validators, so they always come back in full. All 5 full downloads produced the same extracted text, so the fingerprint marked them unchanged and nothing was written. The 1.5 MB still downloaded is almost all theirs.
+  - I first assumed the remaining 200 was Kubernetes. A fourth instrumented run (14 × 304, 6 × 200, still 0 changes) showed otherwise: www.docker.com and one of the githubstatus.com URLs sometimes answer 200 even when sent a matching validator; why is not checked yet (a CDN edge that ignores the validator is a likely cause). Kubernetes answered 304.
+  - The GitHub Status page was unchanged after all: its visible text didn't move in two minutes.
+  - Run 3 was slower than run 2 because a new process starts with an empty robots.txt cache.
+- **Decision:**
+  - Conditional requests plus the fingerprint keep an idle crawl cheap: 20 requests, 1.3 s, no writes. Every 15 minutes that is about 80 requests an hour, spread over 20 hosts.
+  - Feeds without validators still cost a full download every run. That is acceptable at this size; if one grows, drop it or crawl it less often.
+  - nodejs.org stores 1,079 posts and its guids end in a timestamp query (`?1796212800000`). If those change when the site rebuilds, the posts will come back as new items. Watch the item count on later runs.
+  - **999 ms gap:** Node timers can fire about 1 ms early, and the pacer slept once without checking the clock again. Harmless, but the rule is "at most 1 request per second", so the pacer will re-check after sleeping (separate fix).

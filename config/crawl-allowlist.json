@@ -1,0 +1,22 @@
+[
+	{ "url": "https://blog.rust-lang.org/feed.xml", "kind": "atom" },
+	{ "url": "https://nodejs.org/en/feed/blog.xml", "kind": "rss" },
+	{ "url": "https://go.dev/blog/feed.atom", "kind": "atom" },
+	{ "url": "https://www.postgresql.org/news.rss", "kind": "rss" },
+	{ "url": "https://kubernetes.io/feed.xml", "kind": "rss" },
+	{ "url": "https://blog.github.com/feed/", "kind": "rss" },
+	{ "url": "https://blog.cloudflare.com/rss/", "kind": "rss" },
+	{ "url": "https://devblogs.microsoft.com/typescript/feed/", "kind": "rss" },
+	{ "url": "https://aws.amazon.com/blogs/aws/feed/", "kind": "rss" },
+	{ "url": "https://lwn.net/headlines/rss", "kind": "rss" },
+	{ "url": "https://simonwillison.net/atom/everything/", "kind": "atom" },
+	{ "url": "https://martinfowler.com/feed.atom", "kind": "atom" },
+	{ "url": "https://jvns.ca/atom.xml", "kind": "atom" },
+	{ "url": "https://engineering.fb.com/feed/", "kind": "rss" },
+	{ "url": "https://www.githubstatus.com/history.atom", "kind": "atom" },
+	{ "url": "https://www.githubstatus.com/", "kind": "page" },
+	{ "url": "https://www.docker.com/feed/", "kind": "rss" },
+	{ "url": "https://webkit.org/feed/", "kind": "rss" },
+	{ "url": "https://hacks.mozilla.org/feed/", "kind": "rss" },
+	{ "url": "https://blog.python.org/feeds/posts/default", "kind": "atom" }
+]
