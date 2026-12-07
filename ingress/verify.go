@@ -69,6 +69,19 @@ func readGitHubDelivery(w http.ResponseWriter, r *http.Request, secret []byte) (
 		return nil, http.StatusBadRequest
 	}
 
+	body, status := readBody(w, r)
+	if body == nil {
+		return nil, status
+	}
+	if !validSignature(secret, body, signature) {
+		return nil, http.StatusUnauthorized
+	}
+	d.Body = body
+	return d, 0
+}
+
+// readBody reads at most maxBody bytes: 413 beyond that, 400 if the read fails.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, int) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -77,9 +90,5 @@ func readGitHubDelivery(w http.ResponseWriter, r *http.Request, secret []byte) (
 		}
 		return nil, http.StatusBadRequest
 	}
-	if !validSignature(secret, body, signature) {
-		return nil, http.StatusUnauthorized
-	}
-	d.Body = body
-	return d, 0
+	return body, 0
 }
