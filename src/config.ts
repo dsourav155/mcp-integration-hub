@@ -11,6 +11,7 @@ const LOG_LEVELS = [
 ] as const;
 
 const KNOWN_HUB_VARS = new Set([
+	"HUB_MCP_KEY",
 	"HUB_ROLES",
 	"HUB_PORT",
 	"HUB_LOG_LEVEL",
@@ -54,6 +55,7 @@ const schema = z.object({
 	GOOGLE_CLIENT_ID: z.string().optional(),
 	GOOGLE_CLIENT_SECRET: z.string().optional(),
 	GITHUB_WEBHOOK_SECRET: z.string().optional(),
+	HUB_MCP_KEY: z.string().optional(),
 	OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
 	NODE_ENV: z.string().optional(),
 });
@@ -76,6 +78,8 @@ export interface Config {
 		readonly encryptionKeys: () => readonly EncryptionKey[];
 		readonly googleClientSecret: () => string | undefined;
 		readonly githubWebhookSecret: () => string | undefined;
+		/** The API key the stdio MCP server acts as. */
+		readonly mcpKey: () => string | undefined;
 	};
 	toJSON(): Record<string, unknown>;
 }
@@ -132,6 +136,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 			encryptionKeys: () => keys,
 			googleClientSecret: () => v.GOOGLE_CLIENT_SECRET,
 			githubWebhookSecret: () => v.GITHUB_WEBHOOK_SECRET,
+			mcpKey: () => v.HUB_MCP_KEY,
 		}),
 		toJSON() {
 			return {
@@ -148,6 +153,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 					encryptionKeys: keys.map((k) => ({ kid: k.kid, key: REDACTED })),
 					googleClientSecret: v.GOOGLE_CLIENT_SECRET ? REDACTED : undefined,
 					githubWebhookSecret: v.GITHUB_WEBHOOK_SECRET ? REDACTED : undefined,
+					mcpKey: v.HUB_MCP_KEY ? REDACTED : undefined,
 				},
 			};
 		},

@@ -11,6 +11,7 @@ import { removeSource } from "../sources/remove.js";
 import { requireScope } from "./auth.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { envelope, timestamp } from "./schemas.js";
+import { sourceView } from "./views.js";
 
 export interface RouteDeps {
 	pool: pg.Pool;
@@ -95,15 +96,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps): void {
 		},
 		async (req, reply) => {
 			const sources = await repo(req).listSourceSummaries();
-			return reply.envelope(
-				sources.map((s) => ({
-					id: s.id,
-					kind: s.kind,
-					status: s.status,
-					last_error: s.lastError,
-					last_synced_at: iso(s.lastSyncedAt),
-				})),
-			);
+			return reply.envelope(sources.map(sourceView));
 		},
 	);
 
