@@ -51,3 +51,4 @@ tests/integration/p7-mcp-sync-now.test.ts
 tests/integration/p7-mcp-http.test.ts
 tests/unit/p7-untrusted.test.ts
 tests/integration/p7-mcp-untrusted.test.ts
+tests/unit/p7-docs.test.ts
