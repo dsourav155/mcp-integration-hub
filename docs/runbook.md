@@ -134,7 +134,7 @@ A new release breaks something that worked.
   3. Migrations only ever add (columns, tables, indexes), so the previous version runs against the newer schema. **Never run a down migration against production.**
 - **Assess:** compare the two tags (`git diff <previous>..<bad> --stat`) and reproduce the failure locally against compose Postgres.
 - **Fix:** fix it on a branch, with a test that fails before the fix, then release a new tag. Don't re-deploy the bad tag.
-- **Verify:** `/ready` returns 200, the API answers with a key (`curl -fsS -H "Authorization: Bearer <key>" <url>/v1/sources`), and one sync per source kind logs `"sync finished"`.
+- **Verify:** run the smoke test against the deployment (`make smoke URL=<hub> INGRESS_URL=<intake>` with `HUB_SMOKE_KEY` and `WEBHOOK_TEST_SECRET` set in your shell, or the `smoke` workflow from the Actions tab), and see one sync per source kind log `"sync finished"`.
 
 ## Production migrations and backups
 

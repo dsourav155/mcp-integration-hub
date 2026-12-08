@@ -4,7 +4,12 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import pg from "pg";
 import { z } from "zod";
 import { ApiError } from "../core/errors.js";
-import { type SourceStatusCount, sourceStatusSummary } from "../db/system.js";
+import {
+	type SourceStatusCount,
+	sourceStatusSummary,
+	type WebhookSummary,
+	webhookSummary,
+} from "../db/system.js";
 import { VERSION } from "../index.js";
 import { type QueueStat, readQueueStats } from "../obs/metrics.js";
 import { publicRoute } from "./auth.js";
@@ -82,6 +87,7 @@ function renderPage(
 	deps: StatusDeps,
 	sources: SourceStatusCount[],
 	queues: QueueStat[],
+	webhooks: WebhookSummary[],
 	generatedAt: Date,
 ): string {
 	const rows = (cells: string[][]) =>
@@ -104,6 +110,16 @@ function renderPage(
 	const queueRows = queues.length
 		? rows(queues.map((q) => [q.queue, String(q.queued), String(q.dead)]))
 		: '<tr><td colspan="3" class="muted">Not available</td></tr>';
+	const webhookRows = webhooks.length
+		? rows(
+				webhooks.map((w) => [
+					w.provider,
+					String(w.waiting),
+					String(w.failed),
+					w.lastProcessedAt ? w.lastProcessedAt.toISOString() : "never",
+				]),
+			)
+		: '<tr><td colspan="4" class="muted">No webhooks yet</td></tr>';
 	return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -114,6 +130,8 @@ function renderPage(
 <table><thead><tr><th>Kind</th><th>Status</th><th>Count</th><th>Last synced</th></tr></thead><tbody>${sourceRows}</tbody></table>
 <h2>Queues</h2>
 <table><thead><tr><th>Queue</th><th>Waiting</th><th>Dead letters</th></tr></thead><tbody>${queueRows}</tbody></table>
+<h2>Webhooks</h2>
+<table><thead><tr><th>Provider</th><th>Waiting</th><th>Failed</th><th>Last processed</th></tr></thead><tbody>${webhookRows}</tbody></table>
 <p class="muted">Generated ${escapeHtml(generatedAt.toISOString())}. Machine-readable: <a href="/health">/health</a>, <a href="/ready">/ready</a>.</p>
 </body></html>`;
 }
@@ -199,13 +217,14 @@ export function registerStatusRoutes(
 		async (_req, reply) => {
 			// Public, so the summary is cached briefly rather than queried per hit.
 			if (!cached || Date.now() - cached.at > SUMMARY_TTL_MS) {
-				const [sources, queues] = await Promise.all([
+				const [sources, queues, webhooks] = await Promise.all([
 					sourceStatusSummary(pool),
 					readQueueStats().catch(() => []),
+					webhookSummary(pool),
 				]);
 				cached = {
 					at: Date.now(),
-					html: renderPage(deps, sources, queues, new Date()),
+					html: renderPage(deps, sources, queues, webhooks, new Date()),
 				};
 			}
 			return reply

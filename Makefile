@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 DATABASE_URL ?= postgres://hub:hub@127.0.0.1:5432/hub
 export DATABASE_URL
-.PHONY: help setup check chaos load lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down migrate-prod backup build cli start go-test go-vet go-lint go-vuln go-run
+.PHONY: help setup check chaos load lint typecheck test test-unit test-int audit db-up db-down migrate migrate-down migrate-prod backup smoke build cli start go-test go-vet go-lint go-vuln go-run
 # Pinned Go tools, run without a global install.
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
@@ -64,6 +64,9 @@ migrate-prod: ## Apply pending migrations to production (DATABASE_URL from your 
 
 backup: ## Encrypted pg_dump of DATABASE_URL (from your shell) to ~/hub-backups
 	./scripts/backup.sh
+
+smoke: ## Smoke-test a deployment: make smoke URL=<hub> INGRESS_URL=<intake> (HUB_SMOKE_KEY, WEBHOOK_TEST_SECRET from your shell)
+	HUB_URL=$(URL) node scripts/smoke.mjs
 
 migrate-down: ## Roll back the last migration (local database only)
 	@case "$$DATABASE_URL" in *@127.0.0.1:*|*@localhost:*) ;; \

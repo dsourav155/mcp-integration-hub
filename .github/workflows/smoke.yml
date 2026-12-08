@@ -1,0 +1,42 @@
+name: smoke
+
+# Checks the deployed service once a day from outside: wakes it, then
+# readiness, an authenticated search, the MCP tool list, no source waiting
+# for a reconnect, and a signed test webhook processed end to end. A failed
+# run emails the repository owner.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The script uses only Node's standard library: nothing to install.
+      - name: Smoke test
+        env:
+          HUB_URL: https://hub-6m96.onrender.com
+          INGRESS_URL: https://ingress-emp3.onrender.com
+          HUB_SMOKE_KEY: ${{ secrets.HUB_SMOKE_KEY }}
+          WEBHOOK_TEST_SECRET: ${{ secrets.WEBHOOK_TEST_SECRET }}
+        run: node scripts/smoke.mjs

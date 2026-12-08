@@ -81,3 +81,23 @@ export async function sourceStatusSummary(
 	);
 	return rows;
 }
+
+export interface WebhookSummary {
+	provider: string;
+	waiting: number;
+	failed: number;
+	lastProcessedAt: Date | null;
+}
+
+// Webhook deliveries per provider for the public status page: counts and
+// the last processed time only, never ids, payloads or errors.
+export async function webhookSummary(db: Queryable): Promise<WebhookSummary[]> {
+	const { rows } = await db.query<WebhookSummary>(
+		`SELECT provider,
+		        count(*) FILTER (WHERE processed_at IS NULL AND error IS NULL)::int AS waiting,
+		        count(*) FILTER (WHERE error IS NOT NULL)::int AS failed,
+		        max(processed_at) AS "lastProcessedAt"
+		 FROM inbox GROUP BY provider ORDER BY provider`,
+	);
+	return rows;
+}
