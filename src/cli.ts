@@ -42,6 +42,8 @@ commands:
                        connect GitHub repositories; the token is read from a hidden prompt
   source add crawl --workspace <id>
                        crawl the public feeds and pages listed in config/crawl-allowlist.json
+  source reconnect <id> --workspace <id>
+                       give a GitHub source a new token (after a revoke or leak), keeping its data
   source delete <id> --workspace <id> --yes
                        delete a source and all its data, and revoke Google access
   workspace create <name>
@@ -73,6 +75,8 @@ export async function main(
 		return addGithubSource(argv.slice(3), env, print, deps);
 	if (command === "source" && sub === "add" && arg === "crawl")
 		return addCrawlSource(argv.slice(3), env, print);
+	if (command === "source" && sub === "reconnect" && arg)
+		return reconnectSource(arg, argv.slice(3), env, print, deps);
 	if (command === "source" && sub === "delete" && arg)
 		return deleteSource(arg, argv.slice(3), env, print);
 	if (command === "workspace" && sub === "create" && argv.length === 3)
@@ -263,6 +267,84 @@ async function addGithubSource(
 		throw err;
 	} finally {
 		tx.release();
+		await pool.end();
+	}
+}
+
+// A revoked or leaked token is replaced in place: the source keeps its items,
+// cursor and history, and leaves needs_reconnect so it syncs again.
+async function reconnectSource(
+	sourceId: string,
+	args: readonly string[],
+	env: Env,
+	print: Print,
+	deps: Deps,
+): Promise<number> {
+	let workspace: string;
+	try {
+		const { values } = parseArgs({
+			args: [...args],
+			options: { workspace: { type: "string" } },
+			strict: true,
+		});
+		workspace = z.string().min(1).parse(values.workspace);
+	} catch {
+		print(USAGE);
+		return 2;
+	}
+
+	const config = loadConfig(env);
+	const cipher = createCipher(config.secrets.encryptionKeys());
+	const pool = createPool(config.secrets.databaseUrl());
+	try {
+		// The source is checked first, so a typo never costs a token entry.
+		const source = await forWorkspace(pool, workspace).getSource(sourceId);
+		if (!source) {
+			print(`source ${sourceId} not found`);
+			return 1;
+		}
+		if (source.kind !== "github") {
+			print(
+				"only GitHub sources take a token; reconnect a calendar with `connect google`",
+			);
+			return 1;
+		}
+		const ask =
+			deps.readSecret ??
+			((p: string) => readSecret(p, process.stdin, process.stderr));
+		const token = await ask("New GitHub token (input hidden): ");
+		if (!/^\S{1,255}$/.test(token)) {
+			print("the token must be a single word of at most 255 characters");
+			return 2;
+		}
+
+		const tx = await pool.connect();
+		try {
+			await tx.query("BEGIN");
+			await saveCredential(tx, cipher, workspace, sourceId, token);
+			await tx.query(
+				`UPDATE sources SET status = 'new', last_error = NULL
+				 WHERE workspace_id = $1 AND id = $2`,
+				[workspace, sourceId],
+			);
+			await audit(tx, {
+				workspaceId: workspace,
+				actor: "owner",
+				action: "source.connected",
+				target: sourceId,
+				result: "ok",
+			});
+			await tx.query("COMMIT");
+		} catch (err) {
+			await tx.query("ROLLBACK");
+			throw err;
+		} finally {
+			tx.release();
+		}
+		const repos = (source.settings.repos as string[] | undefined) ?? [];
+		print(`reconnected source ${sourceId} (github: ${repos.join(", ")})`);
+		return 0;
+	} finally {
 		await pool.end();
 	}
 }
