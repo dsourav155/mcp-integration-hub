@@ -152,3 +152,42 @@ read -rs DATABASE_URL && export DATABASE_URL
   ```
 
   It needs Docker and gpg. `pg_dump` (Postgres 16, the same image as local development and CI; the production database runs 16 too, because `pg_dump` refuses a newer server) streams straight into `gpg --symmetric` (AES-256), so no unencrypted copy is written. gpg asks for a passphrase: keep it in your password manager, because the file can't be restored without it. The file goes to `~/hub-backups/hub-<UTC time>.dump.gpg` (or `BACKUP_DIR`), outside the repository, readable only by you. If the dump fails, no file is left behind. Keep a second copy somewhere else; it is encrypted, so any storage will do.
+
+### Restore from a backup
+
+Prefer the provider's point-in-time restore while the damage is inside its history window (6 hours on the free plan); use a backup for anything older. Always restore into a **new branch and an empty database**, never over production, then check it before pointing anything at it.
+
+1. Create the target (the Neon CLI; any empty Postgres 16 database works):
+
+   ```sh
+   neon branches create --project-id <project> --name restore-<date> --parent main
+   neon databases create --project-id <project> --branch restore-<date> --name hub_restore --owner-name hub
+   export RESTORE_URL=$(neon connection-string restore-<date> --project-id <project> --database-name hub_restore --role-name hub)
+   ```
+
+2. Decrypt and restore. gpg asks for the backup passphrase on the terminal; the plaintext only ever streams through the pipe. `--exit-on-error` stops at the first problem instead of leaving a half-restored database that looks fine.
+
+   ```sh
+   export GPG_TTY=$(tty)
+   IMG=postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+   R='exec pg_restore --no-owner --no-privileges --exit-on-error --dbname="$RESTORE_URL"'
+   time (gpg --decrypt ~/hub-backups/<file>.dump.gpg | docker run --rm -i -e RESTORE_URL $IMG sh -c "$R")
+   ```
+
+3. Check it: run this on the source (if it still exists) and on the restored database and compare. Every table should be present with the expected number of rows.
+
+   ```sql
+   SELECT table_schema || '.' || table_name AS "table",
+          (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint AS "rows"
+   FROM information_schema.tables
+   WHERE table_type = 'BASE TABLE' AND table_schema IN ('public', 'pgboss')
+   ORDER BY 1;
+   ```
+
+4. To serve from it: set `DATABASE_URL` on both services to the restored database's direct connection string, deploy, and run the smoke test. Delete drill branches when done (`neon branches delete restore-<date> --project-id <project>`).
+
+**Drill record**
+
+| Date       | Backup                                         | Restore time                                                                                                                                                                                                | Result                                                                                                                                                                           |
+| ---------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-08 | 16 KB (`make backup` of production, 19:07 UTC) | 1 min 08 s wall clock including typing the passphrase; 0.2 s of CPU. Most of it is round trips to the database region (~270 ms each from the laptop used). The same restore into local Postgres took 0.9 s. | All 26 tables present with the same row counts as production two minutes after the backup; content checksums of workspaces, API keys, audit log, inbox and migrations identical. |
