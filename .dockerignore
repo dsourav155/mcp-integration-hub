@@ -1,0 +1,10 @@
+# Only what the image build needs; everything else (secrets, tests, notes,
+# build output, git history) never reaches the build context.
+*
+!package.json
+!pnpm-lock.yaml
+!tsconfig.json
+!tsconfig.build.json
+!src
+!migrations
+!config
