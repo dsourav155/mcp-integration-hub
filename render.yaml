@@ -1,0 +1,62 @@
+# Render Blueprint: the hub and the webhook intake as two free Docker web
+# services, next to the database (Neon, AWS us-east-1).
+#
+# Secrets are never written here: every `sync: false` value is entered in the
+# Render dashboard when the Blueprint is first created. Deploys are manual
+# (from a release tag), never on every push.
+#
+# Free services sleep after 15 minutes without traffic and take about a
+# minute to wake; the in-process worker sleeps with the hub.
+services:
+  - type: web
+    name: hub
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      # Render routes traffic to PORT; the hub listens on HUB_PORT.
+      - key: PORT
+        value: "8080"
+      - key: HUB_PORT
+        value: "8080"
+      - key: HUB_LOG_LEVEL
+        value: info
+      # Direct (not pooled) connection string with sslmode=require.
+      - key: DATABASE_URL
+        sync: false
+      - key: HUB_ENCRYPTION_KEYS
+        sync: false
+      # This service's own https://….onrender.com address.
+      - key: HUB_PUBLIC_URL
+        sync: false
+      # Optional: leave empty to run without the Google Calendar connector.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+
+  - type: web
+    name: ingress
+    runtime: docker
+    plan: free
+    region: virginia
+    branch: main
+    rootDir: ingress
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PORT
+        value: "8081"
+      - key: DATABASE_URL
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      # Signs the smoke test's test webhook.
+      - key: WEBHOOK_TEST_SECRET
+        sync: false

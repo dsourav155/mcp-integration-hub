@@ -23,7 +23,8 @@
 		"msw": "^3.0.8",
 		"openapi-types": "12.1.3",
 		"typescript": "^7.0.2",
-		"vitest": "^5.1.2"
+		"vitest": "^5.1.2",
+		"yaml": "2.9.1"
 	},
 	"dependencies": {
 		"@fastify/helmet": "13.2.0",
