@@ -177,3 +177,31 @@ differ. The gap between prediction and result is where the learning is.
 - **Decision:**
   - Recovery after a dead worker or a database restart takes about a minute, which is fine at a 15-minute schedule.
   - `make chaos` runs nightly in CI and on pull requests labelled `chaos`.
+
+### 2026-12-08 · Search under load
+
+- **Question:** does word search stay under 150 ms at the 95th percentile at 20 requests a second over 10,000 items?
+- **Setup:**
+  - `make load`, local compose only. The script creates its own database and fills it with 10,000 invented issues (6-word titles, 80-word bodies). Their words come from an 80-word vocabulary where the first words are common and the last are rare, as in real issues.
+  - It serves the real API from the build, warms it with one request per key, then runs autocannon at 20 requests a second for 60 s on `/v1/search` (limit 20). Ten queries rotate: one common word, mid and rare words, two-word queries, and a word in no item.
+  - The API allows 120 requests a minute per key, so requests rotate over 20 keys (60 a minute each). The rate limiter stays on, and every request still authenticates.
+- **Prediction** (written before running, by the agent):
+  - All 1,200 requests return 200.
+  - p50 about 20 ms, p95 about 45 ms, p99 about 70 ms: under the 150 ms target.
+  - The slowest requests are the common words. "sync" is in nearly every item, so Postgres ranks all 10,000 matches before keeping the top 20. The GIN index finds matches fast but doesn't help with ranking. The empty query is the fastest.
+- **Result** (2 runs; Apple M4, 10 cores, Postgres 16.16 in Docker, Node 22.23.5):
+
+  | Run | Requests | Status  | p50     | p95     | p99     | Max      |
+  | --- | -------- | ------- | ------- | ------- | ------- | -------- |
+  | 1   | 1,200    | all 200 | 24.9 ms | 46.5 ms | 53.7 ms | 62.7 ms  |
+  | 2   | 1,211    | all 200 | 25.5 ms | 49.4 ms | 81.1 ms | 101.0 ms |
+
+  Each query alone (30 requests each, no other load), median: "sync" (10,000 matches) 10.8 ms, "webhook timeout" (7,513) 12.9 ms, "calendar" (9,218) 8.2 ms, "vacuum checkpoint" (425) 5.4 ms, "kangaroo" (0) 4.6 ms.
+- **Why they differ:**
+  - The percentiles came in close to the prediction, but the reason was only half right. Common words are slower, as predicted: ranking 10,000 matches takes about 6 ms more than finding none. But every query alone is far faster than the 25 ms median under load.
+  - The gap is queueing. autocannon paces each of its 10 connections by sending that second's 2 requests at the start of the second, so about 20 requests land together every second. They wait for each other in Node and in the 10-connection pool. Evenly spaced traffic would sit closer to the single-query times, so this burst pattern is the harder case.
+  - About 4.6 ms of every request is fixed cost even with no match: the key lookup and its last-used update, the rate limiter and the JSON envelope.
+  - Run 2 drew 1,211 requests because autocannon lets the last second's burst finish.
+- **Decision:**
+  - The p95 meets the 150 ms target with about 3× headroom locally. The free hosted tier has less CPU and a network hop to the database, so its time will be higher. It is not load-tested there: load tests never run against production.
+  - No index or query change is needed now. If search slows as data grows, the first thing to try is ranking fewer matches, for example a cap before `ts_rank_cd`.
