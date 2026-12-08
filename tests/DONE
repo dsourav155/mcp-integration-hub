@@ -60,3 +60,4 @@ tests/integration/p8-pool-resilience.test.ts
 tests/integration/p8-worker-crash.test.ts
 tests/unit/p8-load-guard.test.ts
 tests/integration/p8-source-reconnect.test.ts
+tests/unit/p9-prod-scripts.test.ts

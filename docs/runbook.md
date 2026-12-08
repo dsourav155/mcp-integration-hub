@@ -135,3 +135,20 @@ A new release breaks something that worked.
 - **Assess:** compare the two tags (`git diff <previous>..<bad> --stat`) and reproduce the failure locally against compose Postgres.
 - **Fix:** fix it on a branch, with a test that fails before the fix, then release a new tag. Don't re-deploy the bad tag.
 - **Verify:** `/ready` returns 200, the API answers with a key (`curl -fsS -H "Authorization: Bearer <key>" <url>/v1/sources`), and one sync per source kind logs `"sync finished"`.
+
+## Production migrations and backups
+
+Routine tasks against the production database, not incidents. Both read `DATABASE_URL` from your shell. Use the **direct** connection string (the host without `-pooler`) with `sslmode=require`; the commands refuse anything else. To keep the URL out of your shell history, enter it at a hidden prompt:
+
+```sh
+read -rs DATABASE_URL && export DATABASE_URL
+```
+
+- **Migrations:** `make migrate-prod` lists the pending migrations, asks you to type the database host, then applies them. Typing anything else applies nothing. It holds an advisory lock, so a second run at the same time (or the service starting) fails instead of migrating twice. There is no production down migration. The service also applies pending migrations when it starts, with the same lock; running `make migrate-prod` first lets you see what will run.
+- **Backups:** the provider keeps point-in-time history for the window its free plan allows. On top of that, take a weekly encrypted dump:
+
+  ```sh
+  make backup
+  ```
+
+  It needs Docker and gpg. `pg_dump` (Postgres 16, the same image as local development and CI; the production database runs 16 too, because `pg_dump` refuses a newer server) streams straight into `gpg --symmetric` (AES-256), so no unencrypted copy is written. gpg asks for a passphrase: keep it in your password manager, because the file can't be restored without it. The file goes to `~/hub-backups/hub-<UTC time>.dump.gpg` (or `BACKUP_DIR`), outside the repository, readable only by you. If the dump fails, no file is left behind. Keep a second copy somewhere else; it is encrypted, so any storage will do.
