@@ -34,6 +34,10 @@ esac
 
 umask 077
 mkdir -p "$BACKUP_DIR"
+# gpg's stdin is the dump, so it must be told which terminal to ask for the
+# passphrase on; without this it fails with "Inappropriate ioctl for device".
+GPG_TTY=${GPG_TTY:-$(tty 2>/dev/null || true)}
+export GPG_TTY
 out="$BACKUP_DIR/hub-$(date -u +%Y%m%dT%H%M%SZ).dump.gpg"
 # A failed dump must not leave a file that looks like a good backup.
 trap 'rm -f "$out"' ERR INT TERM
