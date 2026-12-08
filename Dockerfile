@@ -7,6 +7,10 @@ WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
+# Download pnpm once here (Corepack fetches it, and its first run fetches the
+# platform binary), so the two install stages below share it instead of each
+# fetching it at the same time; those downloads have no retry.
+RUN pnpm --version
 
 FROM base AS build
 RUN pnpm install --frozen-lockfile
