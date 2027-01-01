@@ -114,3 +114,7 @@ The full schema is at `/openapi.json` and browsable at `/docs`.
 - **Production tasks:** `make migrate-prod` (lists, asks, applies), `make backup` (encrypted `pg_dump`), `make smoke URL=…` (the daily smoke test, on demand).
 - **Incidents:** [docs/runbook.md](docs/runbook.md) covers provider outages, rate-limit storms, dead letters, leaked secrets, a full database and bad deploys; [postmortems](docs/postmortems/) record drills.
 - **Every command:** `make help`.
+
+## License
+
+[MIT](LICENSE)
