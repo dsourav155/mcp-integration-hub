@@ -2,7 +2,7 @@ module github.com/dsourav155/mcp-integration-hub/ingress
 
 go 1.25.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require github.com/jackc/pgx/v5 v5.13.0
 
