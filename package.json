@@ -1,6 +1,6 @@
 {
 	"name": "mcp-integration-hub",
-	"version": "0.1.0",
+	"version": "1.0.0",
 	"private": true,
 	"description": "Syncs GitHub, Google Calendar and public feeds into Postgres and exposes them to apps over REST and to AI agents over MCP.",
 	"type": "module",
