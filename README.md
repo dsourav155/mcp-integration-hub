@@ -5,7 +5,6 @@
 AI agents are only as useful as the data they can reach, and that data lives in other people's systems, which are slow, rate-limited, change without warning, send the same event twice and go down halfway through a sync. **mcp-integration-hub** syncs three very different sources (GitHub issues and pull requests, a Google Calendar, and allow-listed public feeds and pages) into Postgres through a durable queue, stores every record exactly once, reacts to GitHub webhooks within seconds through a small Go intake, and serves the data to apps over REST and to AI agents over MCP. The point is not the three sources: it is that the whole path (source → durable jobs → idempotent storage → agent tools → monitoring → deploy) keeps working when the outside world misbehaves.
 
 - **Live:** [status page](https://hub-6m96.onrender.com/) · [API docs](https://hub-6m96.onrender.com/docs) · [OpenAPI](https://hub-6m96.onrender.com/openapi.json). Free hosting sleeps when idle, so the first request can take up to a minute.
-- **Demo video (2 minutes):** coming soon.
 - **Read next:** [design notes](docs/design.md) · [runbook](docs/runbook.md) · [security policy](SECURITY.md) · [experiment journal](EXPERIMENTS.md) · [MCP client setup](docs/mcp-clients.md)
 
 ## Architecture
@@ -115,17 +114,3 @@ The full schema is at `/openapi.json` and browsable at `/docs`.
 - **Production tasks:** `make migrate-prod` (lists, asks, applies), `make backup` (encrypted `pg_dump`), `make smoke URL=…` (the daily smoke test, on demand).
 - **Incidents:** [docs/runbook.md](docs/runbook.md) covers provider outages, rate-limit storms, dead letters, leaked secrets, a full database and bad deploys; [postmortems](docs/postmortems/) record drills.
 - **Every command:** `make help`.
-
-## Who this is for
-
-Built to show, with evidence, the skills that backend and AI-integration roles ask for, quoted from real job posts:
-
-- "Good understanding of AI agents (ideally MCP and tool calls)."
-- "You need to be extremely good at TypeScript and Go."
-- "Experience building and maintaining integrations with third-party platforms and managing external dependencies."
-- "Experience with async workflows, queues, and third-party integrations"
-- "Strong backend fundamentals: data modeling, Postgres, async/queue-driven systems, idempotency, and designing for failure"
-- "Comfort owning a feature across the stack: DB → API → infra → tests → deploy → monitoring"
-- "Experience building data ingestion or crawling systems at scale, and comfortable dealing with unreliable external sources."
-- "production-grade APIs and distributed systems"
-- "Experience building AI systems (MCPs, Agents, misc LLM provider APIs, etc.)"
